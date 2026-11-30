@@ -46,6 +46,53 @@ function png(): Buffer {
 	]);
 }
 
+/**
+ * A one-triangle GLB whose vertex colours are 1.2, written by hand so nothing
+ * clamps them. The glTF validator reports each one as out of range.
+ */
+function brightTriangle(): Buffer {
+	const bin = Buffer.from(
+		new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, ...Array(9).fill(1.2)]).buffer
+	);
+	const gltf = {
+		asset: { version: '2.0' },
+		scene: 0,
+		scenes: [{ nodes: [0] }],
+		nodes: [{ name: 'Shard', mesh: 0 }],
+		meshes: [{ name: 'Shard', primitives: [{ attributes: { POSITION: 0, COLOR_0: 1 } }] }],
+		buffers: [{ byteLength: bin.length }],
+		bufferViews: [
+			{ buffer: 0, byteOffset: 0, byteLength: 36 },
+			{ buffer: 0, byteOffset: 36, byteLength: 36 }
+		],
+		accessors: [
+			{
+				bufferView: 0,
+				componentType: 5126,
+				count: 3,
+				type: 'VEC3',
+				min: [0, 0, 0],
+				max: [1, 1, 0]
+			},
+			{ bufferView: 1, componentType: 5126, count: 3, type: 'VEC3' }
+		]
+	};
+	let json = Buffer.from(JSON.stringify(gltf));
+	json = Buffer.concat([json, Buffer.alloc((4 - (json.length % 4)) % 4, 0x20)]);
+	const chunk = (type: number, data: Buffer) => {
+		const head = Buffer.alloc(8);
+		head.writeUInt32LE(data.length, 0);
+		head.writeUInt32LE(type, 4);
+		return Buffer.concat([head, data]);
+	};
+	const body = Buffer.concat([chunk(0x4e4f534a, json), chunk(0x004e4942, bin)]);
+	const header = Buffer.alloc(12);
+	header.write('glTF', 0, 'latin1');
+	header.writeUInt32LE(2, 4);
+	header.writeUInt32LE(12 + body.length, 8);
+	return Buffer.concat([header, body]);
+}
+
 const MODULES: Record<string, string> = {
 	'flask.js': FLASK,
 	'throws.js': `export default function build(THREE) {\n  const a = 1;\n  missing.call();\n}\n`,
@@ -69,6 +116,7 @@ beforeAll(async () => {
 	for (const [name, source] of Object.entries(MODULES)) writeFileSync(join(root, name), source);
 	mkdirSync(join(root, 'tex'));
 	writeFileSync(join(root, 'tex', 'wood.png'), png());
+	writeFileSync(join(root, 'bright.glb'), brightTriangle());
 	writeFileSync(join(base, 'outside.js'), FLASK);
 	client = new Client({ name: 'test', version: '0' });
 	await client.connect(
@@ -121,6 +169,12 @@ describe('check_3d over MCP', () => {
 	it('checks a .glb without writing it', async () => {
 		const r = await call({ path: 'flask.glb' });
 		expect(r.text).toMatch(/^Checked flask\.glb \(nothing written\)\./);
+	});
+
+	it('runs the glTF validator in the page', async () => {
+		const r = await call({ path: 'bright.glb' });
+		expect(r.text).toContain('glTF validation');
+		expect(r.text).toContain('Vertex colour values outside 0–1 ×9 in Shard');
 	});
 
 	it("names the line of the module's error", async () => {
