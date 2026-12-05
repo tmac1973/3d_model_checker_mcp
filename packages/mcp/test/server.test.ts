@@ -4,7 +4,7 @@
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -93,7 +93,33 @@ function brightTriangle(): Buffer {
 	return Buffer.concat([header, body]);
 }
 
+/**
+ * A game-style module: imports three, a bundled addon and a file beside it,
+ * uses a toon material and points, and exports one named function.
+ */
+const HERO = `import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { toon } from './materials';
+
+export function createHero() {
+  const hero = new THREE.Group();
+  const body = new THREE.Mesh(new RoundedBoxGeometry(0.6, 1.6, 0.4, 2, 0.05), toon(0x3366cc));
+  body.name = 'Body';
+  body.position.y = 0.8;
+  const points = [new THREE.Vector3(0, 1.8, 0), new THREE.Vector3(0.2, 1.9, 0)];
+  const sparks = new THREE.Points(new THREE.BufferGeometry().setFromPoints(points), new THREE.PointsMaterial({ size: 0.05 }));
+  sparks.name = 'Sparks';
+  hero.add(body, sparks);
+  return hero;
+}
+`;
+
 const MODULES: Record<string, string> = {
+	'game/hero.mjs': HERO,
+	'game/materials.js': `import * as THREE from 'three';\nexport const toon = (color) => new THREE.MeshToonMaterial({ color });\n`,
+	'game/physics.mjs': `import * as CANNON from 'cannon-es';\nexport default () => CANNON;\n`,
+	'game/crash.mjs': `import { boom } from './boom.js';\nexport default function build() {\n  return boom();\n}\n`,
+	'game/boom.js': `export function boom() {\n  return missingThing.make();\n}\n`,
 	'flask.js': FLASK,
 	'throws.js': `export default function build(THREE) {\n  const a = 1;\n  missing.call();\n}\n`,
 	'net.js': `export default async function build(THREE) {\n  await fetch('https://example.com/');\n  return new THREE.Group();\n}\n`,
@@ -113,7 +139,10 @@ beforeAll(async () => {
 	base = mkdtempSync(join(tmpdir(), 'check-3d-server-'));
 	root = join(base, 'root');
 	mkdirSync(root);
-	for (const [name, source] of Object.entries(MODULES)) writeFileSync(join(root, name), source);
+	for (const [name, source] of Object.entries(MODULES)) {
+		mkdirSync(dirname(join(root, name)), { recursive: true });
+		writeFileSync(join(root, name), source);
+	}
 	mkdirSync(join(root, 'tex'));
 	writeFileSync(join(root, 'tex', 'wood.png'), png());
 	writeFileSync(join(root, 'bright.glb'), brightTriangle());
@@ -175,6 +204,40 @@ describe('check_3d over MCP', () => {
 		const r = await call({ path: 'bright.glb' });
 		expect(r.text).toContain('glTF validation');
 		expect(r.text).toContain('Vertex colour values outside 0–1 ×9 in Shard');
+	});
+
+	it('checks a native Three.js module with imports, writing no GLB', async () => {
+		const r = await call({ path: 'game/hero.mjs', glb: false });
+		expect(r.isError).toBe(false);
+		expect(r.text).toMatch(/^Checked game\/hero\.mjs \(native Three\.js, no GLB written\)\./);
+		expect(r.text).toContain('1 meshes');
+		expect(r.text).not.toContain('glTF validation');
+		expect(r.text).not.toContain('no name');
+		expect(r.images).toHaveLength(1);
+		expect(existsSync(join(root, 'game', 'hero.glb'))).toBe(false);
+	});
+
+	it("exports a module's sole named export to a GLB", async () => {
+		const r = await call({ path: 'game/hero.mjs', out: 'game/hero-export.glb' });
+		expect(r.isError).toBe(false);
+		expect(r.text).toMatch(/^Wrote game\/hero-export\.glb\./);
+		expect(
+			readFileSync(join(root, 'game', 'hero-export.glb'))
+				.subarray(0, 4)
+				.toString()
+		).toBe('glTF');
+	});
+
+	it('refuses an import it cannot supply', async () => {
+		const r = await call({ path: 'game/physics.mjs', glb: false });
+		expect(r.isError).toBe(true);
+		expect(r.text).toContain('imports "cannon-es"');
+	});
+
+	it('names the imported file and line an error came from', async () => {
+		const r = await call({ path: 'game/crash.mjs', glb: false });
+		expect(r.text).toContain('The check failed.');
+		expect(r.text).toMatch(/game\/boom\.js:2: .*missingThing/);
 	});
 
 	it("names the line of the module's error", async () => {
