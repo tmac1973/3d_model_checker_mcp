@@ -2,6 +2,7 @@
  * The built server, end to end: a real MCP client over stdio, a real
  * Chromium, real models. Run `npm run build` first.
  */
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -273,5 +274,43 @@ describe('check_3d over MCP', () => {
 		expect(r).toMatchObject({ isError: true });
 		expect(r.text).toMatch(/was stopped/);
 		expect((await call({ path: 'flask.js' })).text).toMatch(/^Wrote flask\.glb\./);
+	});
+});
+
+/** The processes whose parent is `pid`. */
+function children(pid: number): number[] {
+	try {
+		return execFileSync('pgrep', ['-P', String(pid)], { encoding: 'utf8' })
+			.split('\n')
+			.filter(Boolean)
+			.map(Number);
+	} catch {
+		return []; // pgrep exits 1 when it finds none
+	}
+}
+
+describe('the idle browser', () => {
+	it('closes Chromium after a spell with no calls, and launches it again for the next', async () => {
+		const transport = new StdioClientTransport({
+			command: process.execPath,
+			args: [CLI, '--root', root],
+			env: { ...process.env, CHECK_3D_IDLE_MS: '500' } as Record<string, string>,
+			stderr: 'inherit'
+		});
+		const idle = new Client({ name: 'idle-test', version: '0' });
+		await idle.connect(transport);
+		const pid = transport.pid!;
+		const check = () =>
+			idle.callTool({ name: 'check_3d', arguments: { path: 'flask.js' } }, undefined, {
+				timeout: 60_000
+			}) as Promise<CallToolResult>;
+		try {
+			expect((await check()).isError).toBeFalsy();
+			expect(children(pid).length).toBeGreaterThan(0);
+			await expect.poll(() => children(pid), { timeout: 10_000, interval: 250 }).toEqual([]);
+			expect((await check()).isError).toBeFalsy();
+		} finally {
+			await idle.close();
+		}
 	});
 });

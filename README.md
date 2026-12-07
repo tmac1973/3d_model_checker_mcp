@@ -102,7 +102,7 @@ By default a module's model goes through `GLTFExporter`, and the report checks t
 
 ## How it works
 
-Everything runs in one headless Chromium page, because the render sheets need WebGL. The page lives on a made-up origin that only the server answers, so the only things it can load are its own script and the three.js kit. Build modules run in a sandboxed iframe inside that page, with an opaque origin. Files reach the page through two bindings that only the page's own frame may call. A call that runs past 180 seconds (`CHECK_3D_TIMEOUT_MS`) is stopped and its browser replaced, since a module stuck in a loop freezes the page.
+Everything runs in one headless Chromium page, because the render sheets need WebGL. The page lives on a made-up origin that only the server answers, so the only things it can load are its own script and the three.js kit. Build modules run in a sandboxed iframe inside that page, with an opaque origin. Files reach the page through two bindings that only the page's own frame may call. A call that runs past 180 seconds (`CHECK_3D_TIMEOUT_MS`) is stopped and its browser replaced, since a module stuck in a loop freezes the page. Chromium stays open between calls and closes after two minutes with none (`CHECK_3D_IDLE_MS`), so a server that an editor keeps running for days doesn't hold a browser the whole time. The next call launches it again, which takes about a second.
 
 ## Packages
 

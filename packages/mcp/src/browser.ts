@@ -1,6 +1,9 @@
 /**
  * The headless Chromium the checks run in. One page, made on the first call
- * and reused; calls take turns. The page lives on a made-up origin that only
+ * and reused while calls keep coming; calls take turns. After a spell with no
+ * calls the browser is closed, and the next call launches a new one: an MCP
+ * host can keep its servers running for days, and an idle Chromium per server
+ * adds up. The page lives on a made-up origin that only
  * this process serves: its HTML, the core's bundle and the three.js kit.
  * Every other request is refused, so a build module gets no network.
  */
@@ -15,6 +18,8 @@ import './pageApi.ts';
 const ORIGIN = 'https://check-3d.invalid';
 /** Longer than the core's own 45 s build timeout, for the sheets after it. */
 export const CALL_TIMEOUT_MS = 180_000;
+/** How long the browser stays open with no calls. A launch costs about a second. */
+export const IDLE_CLOSE_MS = 120_000;
 
 const PAGE_HTML =
 	'<!doctype html><html><head><meta charset="utf-8"><script src="/page.js"></script></head><body></body></html>';
@@ -57,24 +62,51 @@ export class Checker {
 	private browser: Browser | null = null;
 	private page: Page | null = null;
 	private queue: Promise<unknown> = Promise.resolve();
+	/** Calls queued or running. */
+	private pending = 0;
+	private idleTimer: ReturnType<typeof setTimeout> | null = null;
 
 	constructor(
 		private readonly files: RootFiles,
 		/** How long one call may take before its page is thrown away. */
-		private readonly timeoutMs = CALL_TIMEOUT_MS
+		private readonly timeoutMs = CALL_TIMEOUT_MS,
+		/** How long the browser stays open after the last call ends. */
+		private readonly idleMs = IDLE_CLOSE_MS
 	) {}
 
 	/** Run one call, after any before it. */
 	run(args: Record<string, unknown>): Promise<Check3dReply> {
+		this.stopIdleTimer();
+		this.pending++;
 		const next = this.queue.then(() => this.call(args));
 		this.queue = next.catch(() => undefined);
+		const settled = () => {
+			if (--this.pending === 0) this.startIdleTimer();
+		};
+		void next.then(settled, settled);
 		return next;
 	}
 
 	async close(): Promise<void> {
+		this.stopIdleTimer();
 		const browser = this.browser;
 		this.browser = this.page = null;
 		await browser?.close();
+	}
+
+	private startIdleTimer(): void {
+		this.stopIdleTimer();
+		this.idleTimer = setTimeout(() => {
+			this.idleTimer = null;
+			if (this.pending === 0) void this.close().catch(() => undefined);
+		}, this.idleMs);
+		// An idle timer alone must not keep the process alive.
+		this.idleTimer.unref();
+	}
+
+	private stopIdleTimer(): void {
+		if (this.idleTimer) clearTimeout(this.idleTimer);
+		this.idleTimer = null;
 	}
 
 	private async call(args: Record<string, unknown>): Promise<Check3dReply> {
