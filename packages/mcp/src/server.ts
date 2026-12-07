@@ -55,7 +55,12 @@ export function toResult(reply: Check3dReply): CallToolResult {
 export async function serve(argv: string[]): Promise<void> {
 	const files = await rootFiles(rootArg(argv));
 	const timeout = Number(process.env.CHECK_3D_TIMEOUT_MS);
-	const checker = new Checker(files, timeout > 0 ? timeout : undefined);
+	const idle = Number(process.env.CHECK_3D_IDLE_MS);
+	const checker = new Checker(
+		files,
+		timeout > 0 ? timeout : undefined,
+		idle > 0 ? idle : undefined
+	);
 	const server = new Server(
 		{ name: '3d_model_checker_mcp', version: VERSION },
 		{ capabilities: { tools: {} } }
