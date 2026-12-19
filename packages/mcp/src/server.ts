@@ -17,6 +17,8 @@ import {
 } from '3d_model_checker_core';
 import { Checker } from './browser.ts';
 import { rootFiles } from './files.ts';
+import { CheckHistory } from './history.ts';
+import { OUTPUT_SCHEMA, structuredOf } from './structured.ts';
 
 const VERSION = '0.1.0';
 
@@ -42,13 +44,13 @@ export function rootArg(argv: string[]): string {
 	return value;
 }
 
-/** A reply as MCP content: the text, then the sheet as an image. */
+/** A reply as MCP content: the text, then the sheet as an image, and the same as data. */
 export function toResult(reply: Check3dReply): CallToolResult {
 	if ('error' in reply) return { isError: true, content: [{ type: 'text', text: reply.error }] };
 	const content: CallToolResult['content'] = [{ type: 'text', text: reply.text }];
 	const png = reply.png?.match(/^data:image\/png;base64,(.+)$/)?.[1];
 	if (png) content.push({ type: 'image', data: png, mimeType: 'image/png' });
-	return { content };
+	return { content, structuredContent: structuredOf(reply) ?? undefined };
 }
 
 /** Serve `check_3d` over stdio until the client goes away. */
@@ -61,13 +63,21 @@ export async function serve(argv: string[]): Promise<void> {
 		timeout > 0 ? timeout : undefined,
 		idle > 0 ? idle : undefined
 	);
+	const history = new CheckHistory(files.root);
 	const server = new Server(
 		{ name: '3d_model_checker_mcp', version: VERSION },
 		{ capabilities: { tools: {} } }
 	);
 
 	server.setRequestHandler(ListToolsRequestSchema, async () => ({
-		tools: [{ name: 'check_3d', description: CHECK_3D_DESCRIPTION, inputSchema: PARAMETERS }]
+		tools: [
+			{
+				name: 'check_3d',
+				description: CHECK_3D_DESCRIPTION,
+				inputSchema: PARAMETERS,
+				outputSchema: OUTPUT_SCHEMA
+			}
+		]
 	}));
 
 	server.setRequestHandler(CallToolRequestSchema, async (request) => {
@@ -77,8 +87,11 @@ export async function serve(argv: string[]): Promise<void> {
 				content: [{ type: 'text', text: `No tool ${request.params.name}.` }]
 			};
 		}
+		const args = request.params.arguments ?? {};
+		const key = history.key(args);
 		try {
-			return toResult(await checker.run(request.params.arguments ?? {}));
+			if (!key) return toResult(await checker.run(args));
+			return toResult(history.after(key, await checker.run(history.before(key, args))));
 		} catch (e) {
 			const message = e instanceof Error ? e.message : String(e);
 			return { isError: true, content: [{ type: 'text', text: message }] };

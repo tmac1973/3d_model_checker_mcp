@@ -58,4 +58,27 @@ describe('inspectObject3d (native Three.js)', () => {
 			argument: 'clip'
 		});
 	});
+
+	it('asks for a light of its own under lighting: "model", and takes one', () => {
+		const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial());
+		mesh.name = 'Crate';
+		const dark = inspectObject3d(
+			THREE,
+			{ scene: mesh, animations: [] },
+			{ native: true, lighting: 'model' }
+		);
+		expect(dark).toMatchObject({ argument: 'lighting' });
+		expect('problems' in dark && dark.problems[0]).toMatch(/The object has none/);
+
+		const group = new THREE.Group();
+		const torch = new THREE.PointLight(0xffaa55, 3, 4);
+		torch.position.set(0.8, 1.2, 0.8);
+		group.add(mesh.clone(), torch);
+		const lit = inspectObject3d(
+			THREE,
+			{ scene: group, animations: [] },
+			{ native: true, lighting: 'model' }
+		);
+		expect('problems' in lit).toBe(false);
+	});
 });

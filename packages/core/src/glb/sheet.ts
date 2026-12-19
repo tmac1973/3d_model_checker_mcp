@@ -6,6 +6,7 @@
  */
 import type { Mesh, Object3D } from 'three';
 import type { Three } from './load.ts';
+import { lightStage, type Lighting, type Stage } from './lighting.ts';
 import type { Bounds, Vec3 } from './report.ts';
 
 export const CELL = 400;
@@ -289,13 +290,15 @@ export function releaseRenderer(
 
 /**
  * Draw the sheet as a PNG data URL, or null when WebGL can't. With `closeUp`,
- * `b` is one part's bounds and only what lies near it is drawn.
+ * `b` is one part's bounds and only what lies near it is drawn. `lighting`
+ * says how it is lit (`lighting.ts`).
  */
 export function renderSheet(
 	THREE: Three,
 	root: Object3D,
 	b: Bounds,
-	closeUp = false
+	closeUp = false,
+	lighting: Lighting = 'studio'
 ): string | null {
 	const layout = sheetLayout(b);
 	const show = closeUp ? hideAwayFrom(THREE, root, b) : () => {};
@@ -303,6 +306,7 @@ export function renderSheet(
 	glCanvas.width = SHEET_WIDTH;
 	glCanvas.height = SHEET_HEIGHT;
 	let renderer: InstanceType<Three['WebGLRenderer']> | null = null;
+	let stage: Stage | null = null;
 	try {
 		renderer = new THREE.WebGLRenderer({
 			canvas: glCanvas,
@@ -310,18 +314,17 @@ export function renderSheet(
 			preserveDrawingBuffer: true
 		});
 		renderer.setSize(SHEET_WIDTH, SHEET_HEIGHT, false);
-		renderer.setScissorTest(true);
 		const scene = new THREE.Scene();
-		scene.background = new THREE.Color(0x8a8a8a);
-		scene.add(new THREE.HemisphereLight(0xffffff, 0x555555, 2));
-		const key = new THREE.DirectionalLight(0xffffff, 1.6);
-		scene.add(key);
+		stage = lightStage(THREE, renderer, scene, root, lighting);
+		scene.background = stage.background;
+		const key = stage.key;
+		renderer.setScissorTest(true);
 		addGrid(THREE, scene, layout);
 		const parent = root.parent;
 		scene.add(root);
 		for (const cell of layout.cells) {
 			const cam = camera(THREE, layout, cell);
-			key.position.copy(cam.position).add(new THREE.Vector3(0, layout.distance, 0));
+			key?.position.copy(cam.position).add(new THREE.Vector3(0, layout.distance, 0));
 			const glY = SHEET_HEIGHT - cell.y - CELL;
 			renderer.setViewport(cell.x, glY, CELL, CELL);
 			renderer.setScissor(cell.x, glY, CELL, CELL);
@@ -343,6 +346,7 @@ export function renderSheet(
 		return null;
 	} finally {
 		show();
+		stage?.dispose();
 		releaseRenderer(renderer, glCanvas);
 	}
 }

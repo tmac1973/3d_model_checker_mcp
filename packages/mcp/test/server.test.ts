@@ -95,6 +95,43 @@ function brightTriangle(): Buffer {
 }
 
 /**
+ * A one-triangle .gltf as exporters write one: its buffer in leaf.bin and its
+ * colour map in tex/wood.png, both beside it.
+ */
+function leafGltf(): { gltf: string; bin: Buffer } {
+	const bin = Buffer.from(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1]).buffer);
+	const gltf = {
+		asset: { version: '2.0' },
+		scene: 0,
+		scenes: [{ nodes: [0] }],
+		nodes: [{ name: 'Leaf', mesh: 0 }],
+		meshes: [
+			{ name: 'Leaf', primitives: [{ attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 0 }] }
+		],
+		materials: [{ name: 'Bark', pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }],
+		textures: [{ source: 0 }],
+		images: [{ uri: 'tex/wood.png' }],
+		buffers: [{ uri: 'leaf.bin', byteLength: bin.length }],
+		bufferViews: [
+			{ buffer: 0, byteOffset: 0, byteLength: 36 },
+			{ buffer: 0, byteOffset: 36, byteLength: 24 }
+		],
+		accessors: [
+			{
+				bufferView: 0,
+				componentType: 5126,
+				count: 3,
+				type: 'VEC3',
+				min: [0, 0, 0],
+				max: [1, 1, 0]
+			},
+			{ bufferView: 1, componentType: 5126, count: 3, type: 'VEC2' }
+		]
+	};
+	return { gltf: JSON.stringify(gltf), bin };
+}
+
+/**
  * A game-style module: imports three, a bundled addon and a file beside it,
  * uses a toon material and points, and exports one named function.
  */
@@ -122,12 +159,17 @@ const MODULES: Record<string, string> = {
 	'game/crash.mjs': `import { boom } from './boom.js';\nexport default function build() {\n  return boom();\n}\n`,
 	'game/boom.js': `export function boom() {\n  return missingThing.make();\n}\n`,
 	'flask.js': FLASK,
+	'again.js': FLASK,
+	'grow.js': FLASK,
 	'throws.js': `export default function build(THREE) {\n  const a = 1;\n  missing.call();\n}\n`,
 	'net.js': `export default async function build(THREE) {\n  await fetch('https://example.com/');\n  return new THREE.Group();\n}\n`,
 	// The host's bindings: across the sandbox's origin, and on its own window.
 	'parent.js': `export default async function build() {\n  return parent.__check3dRead('flask.js');\n}\n`,
 	'own.js': `export default async function build() {\n  await window.__check3dRead('flask.js');\n}\n`,
 	'loop.js': `export default function build() {\n  while (true) {}\n}\n`,
+	'stone.js': `export default function build(THREE, kit) {\n  const mat = new THREE.MeshStandardMaterial({ map: kit.texture('tex/wood.png'), normalMap: kit.texture('tex/wood.png') });\n  mat.name = 'Stone';\n  const wall = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 0.2), mat);\n  wall.name = 'Wall';\n  return wall;\n}\n`,
+	'game/props.mjs': `import * as THREE from 'three';\nexport function createProps() {\n  const helm = new THREE.Mesh(new THREE.SphereGeometry(0.3, 24, 12), new THREE.MeshStandardMaterial({ metalness: 1, roughness: 0.3 }));\n  helm.name = 'Helm';\n  helm.position.y = 0.3;\n  const g = new THREE.Group();\n  g.add(helm);\n  return g;\n}\n`,
+	'game/crypt.mjs': `import * as THREE from 'three';\nimport { createProps } from './props.mjs';\nexport function createCrypt() {\n  const g = createProps();\n  const torch = new THREE.PointLight(0xff9a40, 4, 4);\n  torch.position.set(-1, 1, 0.6);\n  g.add(torch);\n  return g;\n}\n`,
 	'crate.js': `export default function build(THREE, kit) {\n  const map = kit.texture('tex/wood.png');\n  const crate = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), new THREE.MeshStandardMaterial({ map }));\n  crate.name = 'Crate';\n  return crate;\n}\n`
 };
 
@@ -147,6 +189,9 @@ beforeAll(async () => {
 	mkdirSync(join(root, 'tex'));
 	writeFileSync(join(root, 'tex', 'wood.png'), png());
 	writeFileSync(join(root, 'bright.glb'), brightTriangle());
+	const leaf = leafGltf();
+	writeFileSync(join(root, 'leaf.gltf'), leaf.gltf);
+	writeFileSync(join(root, 'leaf.bin'), leaf.bin);
 	writeFileSync(join(base, 'outside.js'), FLASK);
 	client = new Client({ name: 'test', version: '0' });
 	await client.connect(
@@ -194,6 +239,51 @@ describe('check_3d over MCP', () => {
 		const r = await call({ path: 'crate.js' });
 		expect(r.text).toMatch(/^Wrote crate\.glb\./);
 		expect(readFileSync(join(root, 'crate.glb')).toString('latin1')).toContain('image/png');
+	});
+
+	it('warns of a normal map left in sRGB in a native module', async () => {
+		const r = await call({ path: 'stone.js', glb: false });
+		expect(r.isError).toBe(false);
+		expect(r.text).toContain("Material 'Stone' has its normal map in sRGB");
+	});
+
+	it('reads the buffer and image a .gltf keeps beside it', async () => {
+		const r = await call({ path: 'leaf.gltf', height: 1, out: 'leaf.glb' });
+		expect(r.isError).toBe(false);
+		expect(r.text).toMatch(/^Wrote leaf\.glb\./);
+		expect(readFileSync(join(root, 'leaf.glb')).toString('latin1')).toContain('image/png');
+	});
+
+	it("lights the sheet by the model's own lights, and says when it has none", async () => {
+		const lit = await call({ path: 'game/crypt.mjs', glb: false, lighting: 'model' });
+		expect(lit.isError).toBe(false);
+		expect(lit.images).toHaveLength(1);
+		const dark = await call({ path: 'game/props.mjs', glb: false, lighting: 'model' });
+		expect(dark.text).toMatch(/has none[\s\S]*Fix the lighting argument/);
+	});
+
+	it('returns the result as data too, with each part', async () => {
+		const r = (await client.callTool(
+			{ name: 'check_3d', arguments: { path: 'game/hero.mjs', glb: false } },
+			undefined,
+			{
+				timeout: 60_000
+			}
+		)) as CallToolResult;
+		expect(r.structuredContent).toMatchObject({
+			ok: true,
+			problems: [],
+			model: { meshes: 1, parts: [expect.objectContaining({ name: 'Body' })] }
+		});
+		const failed = (await client.callTool(
+			{ name: 'check_3d', arguments: { path: 'throws.js' } },
+			undefined,
+			{
+				timeout: 60_000
+			}
+		)) as CallToolResult;
+		expect(failed.structuredContent).toMatchObject({ ok: false });
+		expect((failed.structuredContent as { problems: string[] }).problems[0]).toMatch(/missing/);
 	});
 
 	it('checks a .glb without writing it', async () => {
@@ -267,6 +357,19 @@ describe('check_3d over MCP', () => {
 		const write = await call({ path: 'flask.js', out: '../escape.glb' });
 		expect(write).toMatchObject({ isError: true });
 		expect(existsSync(join(base, 'escape.glb'))).toBe(false);
+	});
+
+	it('says what changed since the last check of the same file', async () => {
+		const first = await call({ path: 'again.js' });
+		expect(first.text).not.toMatch(/since the last check|check_3d state/i);
+		const same = await call({ path: 'again.js' });
+		expect(same.text.split('\n')[1]).toBe('Nothing changed since the last check.');
+		expect(same.text).not.toContain('[check_3d state]');
+
+		await call({ path: 'grow.js' });
+		writeFileSync(join(root, 'grow.js'), FLASK.replace('[0.04, 0.3]', '[0.04, 0.6]'));
+		const grown = await call({ path: 'grow.js' });
+		expect(grown.text.split('\n')[1]).toMatch(/^Since the last check: .*height/);
 	});
 
 	it('stops a module that never returns, then carries on', async () => {

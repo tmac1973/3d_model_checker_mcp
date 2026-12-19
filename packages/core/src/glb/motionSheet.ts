@@ -5,8 +5,9 @@
  * asking for it costs no more. `motionSheetLayout` is the pure framing;
  * `renderMotionSheet` draws it.
  */
-import type { AnimationClip, Material, Object3D } from 'three';
+import type { AnimationClip, Color, Material, Object3D } from 'three';
 import type { Three } from './load.ts';
+import { lightStage, type Lighting, type Stage } from './lighting.ts';
 import {
 	meshesOf,
 	partCentre,
@@ -185,6 +186,11 @@ function annotate(ctx: CanvasRenderingContext2D, layout: MotionLayout, times: nu
 }
 
 type Renderer = InstanceType<Three['WebGLRenderer']>;
+/** The scene the cells draw, and the studio's key light in it (null under the model's own). */
+interface Lit {
+	scene: Scene;
+	key: Stage['key'];
+}
 type Scene = InstanceType<Three['Scene']>;
 type Trail = { name: string; points: Vector[] };
 
@@ -214,13 +220,10 @@ function samplePoses(
 	return { box, trails };
 }
 
-/** Lights and a floor grid at the rest floor, around `root`. */
-function stage(THREE: Three, layout: MotionLayout, root: Object3D): Scene {
-	const scene = new THREE.Scene();
-	scene.add(new THREE.HemisphereLight(0xffffff, 0x555555, 2));
-	const key = new THREE.DirectionalLight(0xffffff, 1.4);
-	key.position.set(2, 4, 3);
-	scene.add(key);
+/** A floor grid at the rest floor, around `root`, in a scene `lit` lights. */
+function stage(THREE: Three, layout: MotionLayout, root: Object3D, lit: Lit): Scene {
+	const { scene, key } = lit;
+	key?.position.set(2, 4, 3);
 	const span = layout.distance;
 	const grid = new THREE.GridHelper(span, Math.max(2, Math.round(span / 0.1)), 0x5a5a5a, 0x5a5a5a);
 	grid.position.set(layout.centre[0], layout.floorY, layout.centre[2]);
@@ -300,7 +303,8 @@ export function renderMotionSheet(
 	THREE: Three,
 	root: Object3D,
 	clip: AnimationClip,
-	fastest: string[]
+	fastest: string[],
+	lighting: Lighting = 'studio'
 ): string | null {
 	root.updateMatrixWorld(true);
 	const meshes = meshesOf(root);
@@ -314,6 +318,7 @@ export function renderMotionSheet(
 	glCanvas.width = SHEET_WIDTH;
 	glCanvas.height = SHEET_HEIGHT;
 	let renderer: Renderer | null = null;
+	let lit: Stage | null = null;
 	try {
 		const { box, trails } = samplePoses(THREE, root, clip, pose, times, fastest);
 		const layout = motionSheetLayout(
@@ -326,10 +331,15 @@ export function renderMotionSheet(
 			preserveDrawingBuffer: true
 		});
 		renderer.setSize(SHEET_WIDTH, SHEET_HEIGHT, false);
+		const scene = new THREE.Scene();
+		lit = lightStage(THREE, renderer, scene, root, lighting);
 		renderer.setScissorTest(true);
 		renderer.autoClear = false;
-		renderer.setClearColor(0x8a8a8a);
-		drawCells(THREE, renderer, stage(THREE, layout, root), layout, pose, times, materials);
+		// Cells clear to the backdrop: a scene background would wipe each ghosted pose.
+		const bg = lit.background as Color;
+		renderer.setClearColor(bg.isColor ? bg : new THREE.Color(0x16161a));
+		const scenery = stage(THREE, layout, root, { scene, key: lit.key });
+		drawCells(THREE, renderer, scenery, layout, pose, times, materials);
 
 		const out = document.createElement('canvas');
 		out.width = SHEET_WIDTH;
@@ -350,6 +360,7 @@ export function renderMotionSheet(
 		pose.stop();
 		if (parent) parent.add(root);
 		else root.removeFromParent();
+		lit?.dispose();
 		releaseRenderer(renderer, glCanvas);
 	}
 }

@@ -4,7 +4,9 @@ An MCP server that lets a coding agent see the 3D models it makes.
 
 It has one tool, `check_3d`. Give it a Three.js build module and it builds the model, exports a GLB and hands back a report and a six-view render sheet (front, right, back, left, top and three-quarter, over a floor grid). Give it a `.glb` from anywhere else, Blender included, and you get the same report and sheet without anything being written. For a Three.js game that never ships a GLB, pass `glb: false` and it checks the live scene instead.
 
-The report covers size, parts, triangle counts, materials, glTF validation in plain words, and a check of every animation clip: feet that slide, limbs that pass through the floor, loops that don't close. Ask for one clip and the sheet shows it moving. Ask for one part and it frames that part close up.
+The report covers size, parts, triangle counts, materials and their maps, which meshes are open or non-manifold, parts that float or miss each other by a hair, glTF validation in plain words, and a check of every animation clip: feet that slide, limbs that pass through the floor, loops that don't close. Ask for one clip and the sheet shows it moving. Ask for one part and it frames that part close up.
+
+A clean pass gets a short report, just the size, the counts and anything that still needs a look. Check the same file again and the report opens with what changed since the last passing check: parts added, removed, moved or resized, the triangle count, the height, the clips. If nothing changed it says so, which is usually the sign of an agent going round in circles. The server remembers the last 64 files it checked and forgets them when it restarts.
 
 It needs no model and no network. It started as the 3D helper in [Haruspex](https://github.com/tmac1973/haruspex), which still uses the same core.
 
@@ -89,16 +91,32 @@ export function createHero() {
 
 Units are metres, y is up and the front faces +z. The tool's description tells the agent the rest: the kit, animation modules, textures and the arguments for clips, close-ups and normalising a GLB.
 
+### Textures
+
+`kit.texture('textures/stone_color.jpg')` gives a module a `Texture` from a PNG, JPEG or WebP inside `--root`, up to 16 of them at 4 MB each. Each call gets its own `Texture`, set to sRGB as a colour map wants. A normal, roughness, metalness or AO map holds numbers rather than colours, so set its `colorSpace` to `THREE.NoColorSpace`; in native mode the report warns when one is left as sRGB. The materials line lists every map a material has.
+
+A `.gltf` can keep its buffers and images in files beside it, the way most exporters write one. The server reads them, as long as they're inside `--root`.
+
+### Lighting
+
+The sheet is lit as a studio by default: a grey backdrop, a sky light, a key light that follows each camera, and a plain room that shiny surfaces reflect, so metal and gloss look the way they would under an environment map rather than flat and dark.
+
+A model can look quite different in the game, though. `lighting: "model"` drops the studio and lights the sheet only by the lights in the model, on a dark backdrop. Put your torch or moonlight in the module, or return a `THREE.Scene` with its own `environment` and `background`, and the sheet shows the model the way the game lights it. A model with no light of its own fails with a note saying so, rather than rendering black.
+
 ### Native mode
 
 By default a module's model goes through `GLTFExporter`, and the report checks the GLB that comes out. Pass `glb: false` and it checks the live `Object3D` instead. Nothing is written, and the glTF validator and the warning about unnamed materials are skipped, since neither means anything to a game that never exports. Things glTF can't carry draw as they are: `ShaderMaterial`, `MeshToonMaterial`, `Points`, lines and `InstancedMesh`. `height` and `ground` only work on a GLB, so scale and place the object in the module.
+
+### Reading the result as data
+
+Besides the text and the sheet, every result carries `structuredContent`, and the tool lists an `outputSchema` for it. It holds `ok` and `problems`, and, once the model was read, its numbers: size, height, meshes, triangles, draw calls, whether it's watertight, its warnings, floating parts and near gaps, each part with its triangles and edges (heaviest first, up to 200), each material with its maps, and the clips. A client or a script can check a model against a budget without reading the text.
 
 ## What it doesn't do
 
 - It doesn't make models. The agent writes the module; this builds it and shows the result.
 - It runs one call at a time. A second call waits for the first.
-- It doesn't follow a `.gltf` that points at files beside it. Export a `.glb`, or embed the buffers.
-- A module gets no network. The only files it can reach are the modules it imports by relative path and the PNG textures it names with `kit.texture`, all inside `--root`. A bare import other than `three` and the bundled addons is refused, so `cannon-es` and the like won't load.
+- It can't decode GPU-compressed textures (KTX2, DDS, Basis). Use PNG, JPEG or WebP.
+- A module gets no network. The only files it can reach are the modules it imports by relative path and the images it names with `kit.texture`, all inside `--root`. A bare import other than `three` and the bundled addons is refused, so `cannon-es` and the like won't load.
 
 ## How it works
 

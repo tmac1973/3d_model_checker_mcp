@@ -1,6 +1,6 @@
 /**
  * Running a build module from files: read it and its animation module, read
- * the PNGs they name with `kit.texture`, and build the GLB. `check_3d` and
+ * the images they name with `kit.texture`, and build the GLB. `check_3d` and
  * the models job's verdict (`models3d/verdict.ts`) both come through here, so a
  * model is judged the same way whichever asks. Also the report lines both
  * write about a run, so their text matches.
@@ -10,7 +10,13 @@ import { resolveShellPath } from '../utils/shellPath.ts';
 import type { FrameRunner } from './frame.ts';
 import { resolveModuleGraph } from './modules.ts';
 import { runBuildModule, type ClampedColours, type ModuleError } from './runModule.ts';
-import { MAX_TEXTURE_BYTES, MAX_TEXTURES, textureRefs, texturePath } from './textures.ts';
+import {
+	imageType,
+	MAX_TEXTURE_BYTES,
+	MAX_TEXTURES,
+	textureRefs,
+	texturePath
+} from './textures.ts';
 import { bytesToBase64 } from '../utils/base64.ts';
 import { errMessage } from '../utils/error.ts';
 
@@ -79,7 +85,7 @@ function dirOf(path: string): string {
 }
 
 /**
- * The PNGs the module sources name with `kit.texture`, read from beside the
+ * The images the module sources name with `kit.texture`, read from beside the
  * build module `path` as data URLs keyed by the path as written; or the
  * message that stops the run.
  */
@@ -90,28 +96,40 @@ async function readTextures(
 ): Promise<{ textures: Record<string, string> } | { refused: string }> {
 	const refs = [...new Set(sources.flatMap(textureRefs))];
 	if (refs.length > MAX_TEXTURES) {
-		return { refused: `kit.texture names ${refs.length} PNGs; use at most ${MAX_TEXTURES}.` };
+		return { refused: `kit.texture names ${refs.length} images; use at most ${MAX_TEXTURES}.` };
 	}
-	const root = io.cwd?.replace(/[/\\]+$/, '');
 	const out: Record<string, string> = {};
 	for (const ref of refs) {
-		if (!/\.png$/i.test(ref)) return { refused: `kit.texture("${ref}"): only .png files.` };
-		const rel = texturePath(dirOf(path), ref);
-		const full = rel === null ? null : resolveShellPath(rel, io.cwd);
-		if (full === null || (root && !full.startsWith(`${root}/`))) {
-			return {
-				refused: `kit.texture("${ref}"): the PNG must be inside the working folder.`
-			};
-		}
-		const got = await readFile(rel as string, io);
+		const type = imageType(ref);
+		if (!type) return { refused: `kit.texture("${ref}"): only .png, .jpg and .webp files.` };
+		const got = await readBeside(path, ref, io, `kit.texture("${ref}")`);
 		if ('refused' in got) return got;
 		if (got.bytes.length > MAX_TEXTURE_BYTES) {
 			const mb = MAX_TEXTURE_BYTES / 1024 / 1024;
-			return { refused: `kit.texture("${ref}"): the PNG is over ${mb} MB.` };
+			return { refused: `kit.texture("${ref}"): the image is over ${mb} MB.` };
 		}
-		out[ref] = `data:image/png;base64,${bytesToBase64(new Uint8Array(got.bytes))}`;
+		out[ref] = `data:${type};base64,${bytesToBase64(new Uint8Array(got.bytes))}`;
 	}
 	return { textures: out };
+}
+
+/**
+ * A file named by `ref` relative to the file `from`, read only when it lies
+ * inside the working folder; `what` names the reference in a refusal.
+ */
+export async function readBeside(
+	from: string,
+	ref: string,
+	io: LoadIo,
+	what: string
+): Promise<{ bytes: number[] } | { refused: string }> {
+	const root = io.cwd?.replace(/[/\\]+$/, '');
+	const rel = texturePath(dirOf(from), ref);
+	const full = rel === null ? null : resolveShellPath(rel, io.cwd);
+	if (full === null || (root && !full.startsWith(`${root}/`))) {
+		return { refused: `${what}: the file must be inside the working folder.` };
+	}
+	return readFile(rel as string, io);
 }
 
 /** Read a build module, its imports, its animation module and their textures, and run them. */
