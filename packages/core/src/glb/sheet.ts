@@ -7,7 +7,7 @@
 import type { Mesh, Object3D } from 'three';
 import type { Three } from './load.ts';
 import { lightStage, type Lighting, type Stage } from './lighting.ts';
-import type { Bounds, Vec3 } from './report.ts';
+import { triangleCount, type Bounds, type Vec3 } from './report.ts';
 
 export const CELL = 400;
 export const COLUMNS = 3;
@@ -215,6 +215,24 @@ function nearlyWholeNote(label: string, part: Bounds, whole: Bounds): string | u
 	return `${label} is ${longest.toFixed(2)} m along its longest side, ${share}% of the whole model's ${wholeLongest.toFixed(2)} m, so the close-up frames nearly all of it. Pass a smaller part, or a pivot around one.`;
 }
 
+/** The triangles in the meshes at and under `node`. */
+function trianglesUnder(node: Object3D): number {
+	let n = 0;
+	node.traverse((o) => {
+		if ((o as Mesh).isMesh) n += triangleCount((o as Mesh).geometry);
+	});
+	return n;
+}
+
+/** What a close-up frames, and what the report says about it. */
+export interface CloseUp {
+	bounds: Bounds;
+	label: string;
+	/** The triangles under the node; null for the top quarter, which is no node. */
+	triangles: number | null;
+	note?: string;
+}
+
 /**
  * What a close-up of `view` frames: the node of that name (or for "head", the
  * first node named like one, else the top quarter of the asset), or why there
@@ -225,7 +243,7 @@ export function closeUpBounds(
 	root: Object3D,
 	view: string,
 	whole: Bounds
-): { bounds: Bounds; label: string; note?: string } | { error: string } {
+): CloseUp | { error: string } {
 	root.updateMatrixWorld(true);
 	let node =
 		root.getObjectByName(view) ??
@@ -237,7 +255,7 @@ export function closeUpBounds(
 		if (!node) {
 			const min: Vec3 = [whole.min[0], whole.max[1] - whole.size[1] / 4, whole.min[2]];
 			const box = new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...whole.max));
-			return { bounds: boundsOf(box), label: 'the top quarter' };
+			return { bounds: boundsOf(box), label: 'the top quarter', triangles: null };
 		}
 	}
 	if (!node) return { error: `No node named ${view}: pass a mesh or pivot name, or "head".` };
@@ -245,7 +263,8 @@ export function closeUpBounds(
 	if (box.isEmpty()) return { error: `${view} has no meshes under it to show.` };
 	const bounds = boundsOf(box);
 	const note = nearlyWholeNote(node.name, bounds, whole);
-	return { bounds, label: node.name, ...(note ? { note } : {}) };
+	const triangles = trianglesUnder(node);
+	return { bounds, label: node.name, triangles, ...(note ? { note } : {}) };
 }
 
 /**

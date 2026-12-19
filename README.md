@@ -4,7 +4,7 @@ An MCP server that lets a coding agent see the 3D models it makes.
 
 It has one tool, `check_3d`. Give it a Three.js build module and it builds the model, exports a GLB and hands back a report and a six-view render sheet (front, right, back, left, top and three-quarter, over a floor grid). Give it a `.glb` from anywhere else, Blender included, and you get the same report and sheet without anything being written. For a Three.js game that never ships a GLB, pass `glb: false` and it checks the live scene instead.
 
-The report covers size, parts, triangle counts, materials and their maps, which meshes are open or non-manifold, parts that float or miss each other by a hair, glTF validation in plain words, and a check of every animation clip: feet that slide, limbs that pass through the floor, loops that don't close. Ask for one clip and the sheet shows it moving. Ask for one part and it frames that part close up.
+The report covers size, parts, triangle counts, materials and their maps, which meshes are open or non-manifold, parts that float or miss each other by a hair, glTF validation in plain words, and a check of every animation clip: feet that slide, limbs that pass through the floor, loops that don't close. Ask for one clip and the sheet shows it moving. Ask for one part and it frames that part close up, with a line giving that part's own size and triangle count.
 
 A clean pass gets a short report, just the size, the counts and anything that still needs a look. Check the same file again and the report opens with what changed since the last passing check: parts added, removed, moved or resized, the triangle count, the height, the clips. If nothing changed it says so, which is usually the sign of an agent going round in circles. The server remembers the last 64 files it checked and forgets them when it restarts.
 
@@ -109,7 +109,7 @@ By default a module's model goes through `GLTFExporter`, and the report checks t
 
 ### Reading the result as data
 
-Besides the text and the sheet, every result carries `structuredContent`, and the tool lists an `outputSchema` for it. It holds `ok` and `problems`, and, once the model was read, its numbers: size, height, meshes, triangles, draw calls, whether it's watertight, its warnings, floating parts and near gaps, each part with its triangles and edges (heaviest first, up to 200), each material with its maps, and the clips. A client or a script can check a model against a budget without reading the text.
+Besides the text and the sheet, every result carries `structuredContent`, and the tool lists an `outputSchema` for it. It holds `ok` and `problems`, and, once the model was read, its numbers: size, height, meshes, triangles, draw calls, whether it's watertight, its warnings, floating parts and near gaps, each part with its triangles and edges (heaviest first, up to 200), each material with its maps, the clips, and for a close-up the part it shows (`view`, with its size, bounds and triangles). A client or a script can check a model against a budget without reading the text.
 
 ## What it doesn't do
 

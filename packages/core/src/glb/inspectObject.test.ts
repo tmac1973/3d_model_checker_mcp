@@ -81,4 +81,34 @@ describe('inspectObject3d (native Three.js)', () => {
 		);
 		expect('problems' in lit).toBe(false);
 	});
+
+	it("measures a close-up's part on its own, not the whole model", () => {
+		const room = new THREE.Group();
+		const floor = new THREE.Mesh(
+			new THREE.BoxGeometry(20, 0.2, 10),
+			new THREE.MeshStandardMaterial()
+		);
+		floor.name = 'Floor';
+		const stairs = new THREE.Group();
+		stairs.name = 'Stairs';
+		for (let i = 0; i < 3; i++) {
+			const step = new THREE.Mesh(new THREE.BoxGeometry(1, 0.2, 0.3), floor.material);
+			step.name = `Step${i}`;
+			step.position.set(0, 0.2 + i * 0.2, i * 0.3);
+			stairs.add(step);
+		}
+		stairs.position.x = 5;
+		room.add(floor, stairs);
+		const res = inspectObject3d(
+			THREE,
+			{ scene: room, animations: [] },
+			{ native: true, view: 'Stairs' }
+		);
+		if ('problems' in res) throw new Error(res.problems.join('\n'));
+		expect(res.text.split('\n')[0]).toBe(
+			"Close-up of Stairs: 1.00 × 0.60 × 0.90 m (x × y × z), 36 triangles; bottom at y = 0.10. The size below is the whole model's."
+		);
+		expect(res.text).toContain('Size: 20.00 × 0.80 × 10.00 m');
+		expect(res.view).toMatchObject({ name: 'Stairs', triangles: 36 });
+	});
 });

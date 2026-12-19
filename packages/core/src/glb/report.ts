@@ -134,7 +134,7 @@ const TINY = 0.005;
 
 const vec = (v: { x: number; y: number; z: number }): Vec3 => [v.x, v.y, v.z];
 
-function triangleCount(geo: BufferGeometry): number {
+export function triangleCount(geo: BufferGeometry): number {
 	const pos = geo.getAttribute('position');
 	return Math.floor((geo.index ? geo.index.count : (pos?.count ?? 0)) / 3);
 }
