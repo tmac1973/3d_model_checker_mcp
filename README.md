@@ -129,13 +129,9 @@ Everything runs in one headless Chromium page, because the render sheets need We
 
 ### Releasing the core
 
-Haruspex depends on the core through a tarball on a GitHub release. To cut one, set the version in `packages/core/package.json` (and the server's dependency on it), merge, then push a tag that matches it:
+Haruspex depends on the core through a tarball on a GitHub release. To cut one, run **Actions → Release core → Run workflow** and pick patch, minor or major. It sets the version, builds, checks and tests the package, commits the bump to `main`, tags it `core-v<version>` and attaches `3d_model_checker_core-<version>.tgz` to the release, with notes listing the PRs since the last one.
 
-```bash
-git tag core-v0.2.0 && git push origin core-v0.2.0
-```
-
-The `Release core` workflow builds, checks and tests the package, then attaches `3d_model_checker_core-<version>.tgz` to a release named after the tag.
+Haruspex's **Update 3D core** workflow then opens a PR that moves it to the new release. That happens within a day, or at once when this repo has the Haruspex release App's id as the `HARUSPEX_APP_ID` variable and its private key as the `HARUSPEX_APP_PRIVATE_KEY` secret.
 
 ## Development
 
