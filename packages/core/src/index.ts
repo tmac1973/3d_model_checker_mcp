@@ -23,5 +23,6 @@ export {
 export { runSrcdocFrame } from './three/srcdocFrame.ts';
 export { threeKitUrl } from './three/kitUrl.ts';
 export { checkGlb, type CheckOptions, type GlbCheck } from './glb/check.ts';
+export type { ViewPart } from './glb/inspectObject.ts';
 export { MOTION_NOTE, SHEET_NOTE, closeUpNote } from './three/load.ts';
 export { check3dFile } from './three/output.ts';

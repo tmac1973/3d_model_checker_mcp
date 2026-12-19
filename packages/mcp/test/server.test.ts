@@ -170,6 +170,7 @@ const MODULES: Record<string, string> = {
 	'stone.js': `export default function build(THREE, kit) {\n  const mat = new THREE.MeshStandardMaterial({ map: kit.texture('tex/wood.png'), normalMap: kit.texture('tex/wood.png') });\n  mat.name = 'Stone';\n  const wall = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 0.2), mat);\n  wall.name = 'Wall';\n  return wall;\n}\n`,
 	'game/props.mjs': `import * as THREE from 'three';\nexport function createProps() {\n  const helm = new THREE.Mesh(new THREE.SphereGeometry(0.3, 24, 12), new THREE.MeshStandardMaterial({ metalness: 1, roughness: 0.3 }));\n  helm.name = 'Helm';\n  helm.position.y = 0.3;\n  const g = new THREE.Group();\n  g.add(helm);\n  return g;\n}\n`,
 	'game/crypt.mjs': `import * as THREE from 'three';\nimport { createProps } from './props.mjs';\nexport function createCrypt() {\n  const g = createProps();\n  const torch = new THREE.PointLight(0xff9a40, 4, 4);\n  torch.position.set(-1, 1, 0.6);\n  g.add(torch);\n  return g;\n}\n`,
+	'kit.mjs': `import * as THREE from 'three';\nexport function createRoomKit() {\n  const mat = new THREE.MeshStandardMaterial();\n  const floor = new THREE.Mesh(new THREE.BoxGeometry(30, 0.2, 10), mat);\n  floor.name = 'Floor';\n  const stairs = new THREE.Group();\n  stairs.name = 'Stairs';\n  for (let i = 0; i < 4; i++) {\n    const step = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.2, 0.3), mat);\n    step.name = 'Step' + i;\n    step.position.set(0, 0.2 + i * 0.2, i * 0.3);\n    stairs.add(step);\n  }\n  stairs.position.x = 8;\n  const g = new THREE.Group();\n  g.add(floor, stairs);\n  return g;\n}\n`,
 	'crate.js': `export default function build(THREE, kit) {\n  const map = kit.texture('tex/wood.png');\n  const crate = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), new THREE.MeshStandardMaterial({ map }));\n  crate.name = 'Crate';\n  return crate;\n}\n`
 };
 
@@ -284,6 +285,19 @@ describe('check_3d over MCP', () => {
 		)) as CallToolResult;
 		expect(failed.structuredContent).toMatchObject({ ok: false });
 		expect((failed.structuredContent as { problems: string[] }).problems[0]).toMatch(/missing/);
+	});
+
+	it('measures the part a close-up shows, in the text and the data', async () => {
+		const r = (await client.callTool(
+			{ name: 'check_3d', arguments: { path: 'kit.mjs', glb: false, view: 'Stairs' } },
+			undefined,
+			{ timeout: 60_000 }
+		)) as CallToolResult;
+		const text = r.content.flatMap((c) => (c.type === 'text' ? [c.text] : [])).join('\n');
+		expect(text).toContain('Close-up of Stairs: 1.20 × 0.80 × 1.20 m (x × y × z), 48 triangles');
+		expect(r.structuredContent).toMatchObject({
+			model: { view: { name: 'Stairs', size: [1.2, 0.8, 1.2], triangles: 48 } }
+		});
 	});
 
 	it('checks a .glb without writing it', async () => {

@@ -54,4 +54,36 @@ describe('structuredOf', () => {
 		expect(structuredOf(failed)).toEqual({ ok: false, problems: ['x is not defined'] });
 		expect(structuredOf({ error: 'No such file' })).toBeNull();
 	});
+
+	it('measures the close-up part when there is one', () => {
+		const reply = {
+			text: '…',
+			ok: true,
+			problems: [],
+			view: {
+				name: 'Stairs',
+				bounds: { min: [4.5, 0.1, -0.15], max: [5.5, 0.7, 0.75], size: [1, 0.6, 0.9] },
+				triangles: 36
+			},
+			report: {
+				bounds: { size: [20, 0.7, 10] },
+				height: 0.7,
+				meshes: 4,
+				triangles: 48,
+				drawCalls: 4,
+				warnings: [],
+				floating: [],
+				nearGaps: [],
+				parts: [],
+				materials: [],
+				animations: []
+			}
+		} as unknown as Check3dReply;
+		expect(structuredOf(reply)).toMatchObject({
+			model: {
+				size: [20, 0.7, 10],
+				view: { name: 'Stairs', size: [1, 0.6, 0.9], min: [4.5, 0.1, -0.15], triangles: 36 }
+			}
+		});
+	});
 });

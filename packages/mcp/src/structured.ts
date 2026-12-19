@@ -5,7 +5,7 @@
  * the text and the sheet, and the tool lists `OUTPUT_SCHEMA` so a client
  * knows its shape.
  */
-import type { Check3dReply } from '3d_model_checker_core';
+import type { Check3dReply, ViewPart } from '3d_model_checker_core';
 
 /** At most this many parts are listed, heaviest first. */
 export const MAX_PARTS = 200;
@@ -68,6 +68,17 @@ export const OUTPUT_SCHEMA = {
 						}
 					}
 				},
+				view: {
+					type: 'object',
+					description: 'The part a close-up (view) shows, measured on its own.',
+					properties: {
+						name: { type: 'string' },
+						size: vec3,
+						min: vec3,
+						max: vec3,
+						triangles: { type: ['number', 'null'] }
+					}
+				},
 				clips: {
 					type: 'array',
 					items: {
@@ -80,6 +91,14 @@ export const OUTPUT_SCHEMA = {
 	},
 	required: ['ok', 'problems']
 };
+
+const viewOf = (v: ViewPart) => ({
+	name: v.name,
+	size: v.bounds.size.map(round),
+	min: v.bounds.min.map(round),
+	max: v.bounds.max.map(round),
+	triangles: v.triangles
+});
 
 /** The reply as data; null for an error, which has only its message. */
 export function structuredOf(reply: Check3dReply): Record<string, unknown> | null {
@@ -114,7 +133,8 @@ export function structuredOf(reply: Check3dReply): Record<string, unknown> | nul
 				type: m.type,
 				maps: [...(m.map ? ['color'] : []), ...(m.maps ?? [])]
 			})),
-			clips: r.animations.map((a) => ({ name: a.name, duration: round(a.duration) }))
+			clips: r.animations.map((a) => ({ name: a.name, duration: round(a.duration) })),
+			...(reply.view ? { view: viewOf(reply.view) } : {})
 		}
 	};
 }

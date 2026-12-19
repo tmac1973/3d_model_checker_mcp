@@ -11,7 +11,7 @@ import { inspectMotion, type MotionOptions } from './motion.ts';
 import { clipNotes, clipProblems, formatClip, formatClipLines } from './motionFormat.ts';
 import { renderMotionSheet } from './motionSheet.ts';
 import { inspectGlb, type Bounds, type GlbReport } from './report.ts';
-import { closeUpBounds, renderSheet } from './sheet.ts';
+import { closeUpBounds, renderSheet, type CloseUp } from './sheet.ts';
 
 export interface ObjectCheckOptions extends MotionOptions {
 	maxTriangles?: number;
@@ -42,8 +42,31 @@ export interface ObjectCheck {
 	clip?: string;
 	/** What the sheet shows close up, when a view was asked for. */
 	closeUp?: string;
+	/** That part's own size and triangles, when a view was asked for. */
+	view?: ViewPart;
 	/** What is wrong with each clip's motion, one line each (`Clip "Walk": …`); empty when nothing is. */
 	clipProblems: string[];
+}
+
+/** The part a close-up shows, measured on its own. */
+export interface ViewPart {
+	name: string;
+	bounds: Bounds;
+	/** Null for the top quarter, which is a slice of the model rather than a node. */
+	triangles: number | null;
+}
+
+const m2 = (x: number) => x.toFixed(2);
+
+/**
+ * The line that measures a close-up's part, since the rest of the report is
+ * about the whole model. A staircase framed out of a room kit was reported at
+ * the kit's 210 m width (2026-12-18).
+ */
+export function viewLine(v: ViewPart): string {
+	const [x, y, z] = v.bounds.size.map(m2);
+	const tris = v.triangles === null ? '' : `, ${v.triangles} triangles`;
+	return `Close-up of ${v.name}: ${x} × ${y} × ${z} m (x × y × z)${tris}; bottom at y = ${m2(v.bounds.min[1])}. The size below is the whole model's.`;
 }
 
 /**
@@ -64,7 +87,7 @@ function whatToShow(
 ):
 	| {
 			anim: AnimationClip | undefined;
-			close: { bounds: Bounds; label: string; note?: string } | null;
+			close: CloseUp | null;
 	  }
 	| GlbProblems {
 	const { clip, view, native } = opts;
@@ -100,7 +123,9 @@ export function describeObject(
 	report: GlbReport,
 	opts: ObjectCheckOptions,
 	normalisedFrom?: Bounds
-): Pick<ObjectCheck, 'text' | 'brief' | 'png' | 'clip' | 'closeUp' | 'clipProblems'> | GlbProblems {
+):
+	| Pick<ObjectCheck, 'text' | 'brief' | 'png' | 'clip' | 'closeUp' | 'view' | 'clipProblems'>
+	| GlbProblems {
 	const asked = whatToShow(THREE, gltf, report, opts);
 	if ('problems' in asked) {
 		disposeTree(gltf.scene);
@@ -121,7 +146,11 @@ export function describeObject(
 		clipDetail,
 		clip: anim?.name
 	});
-	const withNote = (t: string) => (close?.note ? `${t}\n${close.note}` : t);
+	const view: ViewPart | undefined = close
+		? { name: close.label, bounds: close.bounds, triangles: close.triangles }
+		: undefined;
+	const withNote = (t: string) =>
+		[...(view ? [viewLine(view)] : []), t, ...(close?.note ? [close.note] : [])].join('\n');
 	const problems = clips.flatMap((c) => clipProblems(c).map((p) => `Clip "${c.name}": ${p}.`));
 	const notes = clips.flatMap((c) => clipNotes(c).map((n) => `- ${c.name}: ${n}.`));
 	const brief = problems.length
@@ -133,6 +162,7 @@ export function describeObject(
 		png,
 		clip: anim?.name,
 		closeUp: close?.label,
+		view,
 		clipProblems: problems
 	};
 }

@@ -6,6 +6,7 @@
  */
 import { inlineGltf } from './gltfFiles.ts';
 import { checkGlb, type GlbCheck, type GlbProblems } from '../glb/check.ts';
+import type { ViewPart } from '../glb/inspectObject.ts';
 import { diffLine, parseSnapshot, snapshotOf } from '../glb/checkDiff.ts';
 import type { ClipFlags } from '../glb/motion.ts';
 import type { GlbReport } from '../glb/report.ts';
@@ -113,6 +114,8 @@ export type Check3dReply =
 			png?: string;
 			/** The model's report, when the check got as far as one. */
 			report?: GlbReport;
+			/** The part a close-up (`view`) shows, measured on its own. */
+			view?: ViewPart;
 	  };
 
 interface Source {
@@ -219,7 +222,8 @@ async function runNative3d(
 		ok,
 		problems,
 		png: checked.png ?? undefined,
-		report: checked.report
+		report: checked.report,
+		view: checked.view
 	};
 }
 
@@ -254,7 +258,8 @@ function glbReply(
 		ok,
 		problems,
 		png: checked.png ?? undefined,
-		report: checked.report
+		report: checked.report,
+		view: checked.view
 	};
 }
 
