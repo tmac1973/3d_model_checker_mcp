@@ -1,6 +1,6 @@
 {
 	"name": "3d_model_checker_core",
-	"version": "0.1.1",
+	"version": "0.1.2",
 	"description": "Build Three.js modules into GLBs and check them: a size, parts and motion report, glTF validation and a six-view render sheet. Runs in any browser page.",
 	"license": "MIT",
 	"type": "module",
