@@ -4,10 +4,11 @@
  * Three.js mode inside the sandboxed kit (`helpers/three/kitEntry.ts`).
  */
 import type { AnimationClip } from 'three';
-import { formatReport } from './format.ts';
+import { formatBrief, formatReport } from './format.ts';
+import { hasOwnLight, type Lighting } from './lighting.ts';
 import { disposeTree, type LoadedGlb, type Three } from './load.ts';
 import { inspectMotion, type MotionOptions } from './motion.ts';
-import { clipProblems, formatClip, formatClipLines } from './motionFormat.ts';
+import { clipNotes, clipProblems, formatClip, formatClipLines } from './motionFormat.ts';
 import { renderMotionSheet } from './motionSheet.ts';
 import { inspectGlb, type Bounds, type GlbReport } from './report.ts';
 import { closeUpBounds, renderSheet } from './sheet.ts';
@@ -22,11 +23,19 @@ export interface ObjectCheckOptions extends MotionOptions {
 	specHeight?: number;
 	/** Native Three.js object (not a GLB): allow non-mesh renderables, skip engine-only warnings. */
 	native?: boolean;
+	/** How the sheet is lit (`lighting.ts`): the studio, or the model's own lights. */
+	lighting?: Lighting;
 }
 
 export interface ObjectCheck {
 	report: GlbReport;
 	text: string;
+	/**
+	 * The report in brief, for a clean pass (`formatBrief`): set when no clip
+	 * has a problem. A host may show it in place of `text` when nothing else
+	 * failed.
+	 */
+	brief?: string;
 	/** The render sheet, or null when WebGL couldn't draw it. */
 	png: string | null;
 	/** The clip the sheet shows moving, when one was asked for. */
@@ -43,7 +52,7 @@ export interface ObjectCheck {
  */
 export interface GlbProblems {
 	problems: string[];
-	argument?: 'clip' | 'view';
+	argument?: 'clip' | 'view' | 'lighting';
 }
 
 /** The clip to show moving, or the part to show close up; or why there is no such thing. */
@@ -51,7 +60,7 @@ function whatToShow(
 	THREE: Three,
 	gltf: LoadedGlb,
 	report: GlbReport,
-	opts: Pick<ObjectCheckOptions, 'clip' | 'view' | 'native'>
+	opts: Pick<ObjectCheckOptions, 'clip' | 'view' | 'native' | 'lighting'>
 ):
 	| {
 			anim: AnimationClip | undefined;
@@ -59,6 +68,15 @@ function whatToShow(
 	  }
 	| GlbProblems {
 	const { clip, view, native } = opts;
+	if (opts.lighting === 'model' && !hasOwnLight(gltf.scene)) {
+		const what = native ? 'The object' : 'The GLB';
+		return {
+			problems: [
+				`lighting: "model" lights the sheet only by the model's own lights. ${what} has none: add a light (or, from a module, return a THREE.Scene with an environment), or leave lighting out for the studio.`
+			],
+			argument: 'lighting'
+		};
+	}
 	const anim = clip ? gltf.animations.find((a) => a.name === clip) : undefined;
 	if (clip && !anim) {
 		const names = gltf.animations.map((a) => a.name);
@@ -82,7 +100,7 @@ export function describeObject(
 	report: GlbReport,
 	opts: ObjectCheckOptions,
 	normalisedFrom?: Bounds
-): Pick<ObjectCheck, 'text' | 'png' | 'clip' | 'closeUp' | 'clipProblems'> | GlbProblems {
+): Pick<ObjectCheck, 'text' | 'brief' | 'png' | 'clip' | 'closeUp' | 'clipProblems'> | GlbProblems {
 	const asked = whatToShow(THREE, gltf, report, opts);
 	if ('problems' in asked) {
 		disposeTree(gltf.scene);
@@ -93,18 +111,30 @@ export function describeObject(
 	const motion = anim && clips.find((c) => c.name === anim.name);
 	const png =
 		anim && motion
-			? renderMotionSheet(THREE, gltf.scene, anim, motion.fastest)
-			: renderSheet(THREE, gltf.scene, close?.bounds ?? report.bounds, !!close);
+			? renderMotionSheet(THREE, gltf.scene, anim, motion.fastest, opts.lighting)
+			: renderSheet(THREE, gltf.scene, close?.bounds ?? report.bounds, !!close, opts.lighting);
 	disposeTree(gltf.scene);
+	const clipDetail = motion ? formatClip(motion, png !== null) : undefined;
 	const formatted = formatReport(report, {
 		normalisedFrom,
 		clipLines: formatClipLines(clips),
-		clipDetail: motion ? formatClip(motion, png !== null) : undefined,
+		clipDetail,
 		clip: anim?.name
 	});
-	const text = close?.note ? `${formatted}\n${close.note}` : formatted;
+	const withNote = (t: string) => (close?.note ? `${t}\n${close.note}` : t);
 	const problems = clips.flatMap((c) => clipProblems(c).map((p) => `Clip "${c.name}": ${p}.`));
-	return { text, png, clip: anim?.name, closeUp: close?.label, clipProblems: problems };
+	const notes = clips.flatMap((c) => clipNotes(c).map((n) => `- ${c.name}: ${n}.`));
+	const brief = problems.length
+		? undefined
+		: withNote(formatBrief(report, { normalisedFrom, clipNotes: notes, clipDetail }));
+	return {
+		text: withNote(formatted),
+		brief,
+		png,
+		clip: anim?.name,
+		closeUp: close?.label,
+		clipProblems: problems
+	};
 }
 
 /** Inspect and render a live Three.js object + clips, then dispose of it. */

@@ -4,7 +4,9 @@
  * and any other host supply the files, the sandboxed frame and the way the
  * model sees the sheet (`Check3dHost`). No model, no network, no Tauri.
  */
+import { inlineGltf } from './gltfFiles.ts';
 import { checkGlb, type GlbCheck, type GlbProblems } from '../glb/check.ts';
+import { diffLine, parseSnapshot, snapshotOf } from '../glb/checkDiff.ts';
 import type { ClipFlags } from '../glb/motion.ts';
 import type { GlbReport } from '../glb/report.ts';
 import {
@@ -33,6 +35,46 @@ import { resolveShellPath } from '../utils/shellPath.ts';
 
 export { CHECK_3D_DESCRIPTION, CHECK_3D_PARAMETERS };
 
+/**
+ * The argument a host that keeps history passes the last check of the same
+ * file under (`HISTORY_ARG` in haruspex-core's `tools/check3d_history.rs`):
+ * its snapshot, or null when there was none. Present, it asks for the new
+ * snapshot back, on the reply's last line after `STATE_MARKER`, which the host
+ * takes off before anyone reads the text.
+ */
+export const HISTORY_ARG = '__haruspex_last_check';
+/** What the snapshot line starts with (`STATE_MARKER` in core). */
+export const STATE_MARKER = '\n[check_3d state] ';
+
+/** What a call knows about the last check of its file. */
+interface History {
+	/** Whether the host keeps history, and so wants the snapshot back. */
+	keeps: boolean;
+	last: ReturnType<typeof parseSnapshot>;
+}
+
+/**
+ * The report a passing call gives: the brief one when nothing failed, the
+ * diff since the last check after its first line, and for a host that keeps
+ * history the new snapshot.
+ */
+function withHistory(
+	lines: string[],
+	report: GlbReport,
+	full: string,
+	brief: string | undefined,
+	ok: boolean,
+	history: History
+): string {
+	const body = ok && brief ? brief : full;
+	const [first, ...rest] = lines;
+	if (!history.keeps) return [first, ...rest.map((l) => (l === full ? body : l))].join('\n');
+	const now = snapshotOf(report);
+	const diff = history.last ? [diffLine(history.last, now)] : [];
+	const text = [first, ...diff, ...rest.map((l) => (l === full ? body : l))].join('\n');
+	return `${text}${STATE_MARKER}${JSON.stringify(now)}`;
+}
+
 /** What a host gives a call: its files, its frame and its model's eyes. */
 export interface Check3dHost {
 	/** A file's bytes, by its resolved path; throws when it can't. */
@@ -41,9 +83,10 @@ export interface Check3dHost {
 	write(path: string, bytes: Uint8Array): Promise<string | null>;
 	/**
 	 * Why the turn may not write this resolved path at all, or null. A refused
-	 * GLB is not written, and the call still reports on the model.
+	 * GLB is not written, and the call still reports on the model. Async for a
+	 * host that has to ask (the headless runner asks the app).
 	 */
-	writeLimit?(path: string): string | null;
+	writeLimit?(path: string): string | null | Promise<string | null>;
 	/** The folder paths resolve against; null leaves them as given. */
 	cwd: string | null;
 	/** The sandboxed frame build modules run in. */
@@ -62,22 +105,15 @@ export interface Check3dHost {
  * don't count. `problems` are those error lines.
  */
 export type Check3dReply =
-	{ error: string } | { text: string; ok: boolean; problems: string[]; png?: string };
-
-/** A .gltf that points at files beside it, which this can't follow. */
-function externalGltf(bytes: number[]): boolean {
-	try {
-		const json = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes))) as {
-			buffers?: { uri?: string }[];
-			images?: { uri?: string }[];
-		};
-		return [...(json.buffers ?? []), ...(json.images ?? [])].some(
-			(x) => typeof x.uri === 'string' && !x.uri.startsWith('data:')
-		);
-	} catch {
-		return false;
-	}
-}
+	| { error: string }
+	| {
+			text: string;
+			ok: boolean;
+			problems: string[];
+			png?: string;
+			/** The model's report, when the check got as far as one. */
+			report?: GlbReport;
+	  };
 
 interface Source {
 	glb: Uint8Array;
@@ -94,10 +130,11 @@ async function source(a: ParsedCheck3dArgs, host: Check3dHost): Promise<Source |
 	if (MODEL.test(a.path)) {
 		const got = await readFile(a.path, io);
 		if ('refused' in got) return { error: got.refused };
-		if (/\.gltf$/i.test(a.path) && externalGltf(got.bytes)) {
-			return { error: 'Export it as .glb, or embed its buffers and images in the .gltf.' };
-		}
-		return { glb: new Uint8Array(got.bytes), missing: [], clamped: null, animBeside: null };
+		const whole = /\.gltf$/i.test(a.path)
+			? await inlineGltf(got.bytes, a.path, io)
+			: { bytes: new Uint8Array(got.bytes) };
+		if ('refused' in whole) return { error: whole.refused };
+		return { glb: whole.bytes, missing: [], clamped: null, animBeside: null };
 	}
 	host.onProgress?.('Building');
 	const run = await loadModuleRun({ build: a.path, anim: a.anim }, io, host.signal, {
@@ -130,7 +167,11 @@ async function animModuleBeside(build: string, io: LoadIo): Promise<string | nul
 }
 
 /** Run one `check_3d` call in native Three.js mode (`glb: false`). */
-async function runNative3d(a: ParsedCheck3dArgs, host: Check3dHost): Promise<Check3dReply> {
+async function runNative3d(
+	a: ParsedCheck3dArgs,
+	host: Check3dHost,
+	history: History
+): Promise<Check3dReply> {
 	const io: LoadIo = { read: host.read, cwd: host.cwd, runFrame: host.runFrame };
 	host.onProgress?.('Checking');
 	const run = await loadModuleRun({ build: a.path, anim: a.anim }, io, host.signal, {
@@ -140,7 +181,8 @@ async function runNative3d(a: ParsedCheck3dArgs, host: Check3dHost): Promise<Che
 			clip: a.opts.clip,
 			view: a.opts.view,
 			specHeight: a.opts.specHeight,
-			clips: a.opts.clips
+			clips: a.opts.clips,
+			lighting: a.opts.lighting
 		}
 	});
 	if ('refused' in run) return { error: run.refused };
@@ -171,11 +213,13 @@ async function runNative3d(a: ParsedCheck3dArgs, host: Check3dHost): Promise<Che
 		...missingLine(run.missing).map((l) => `- ${l}`),
 		...(checked.clipProblems ?? []).map((l) => `- ${l}`)
 	];
+	const ok = problems.length === 0;
 	return {
-		text: lines.join('\n'),
-		ok: problems.length === 0,
+		text: withHistory(lines, checked.report, checked.text, checked.brief, ok, history),
+		ok,
 		problems,
-		png: checked.png ?? undefined
+		png: checked.png ?? undefined,
+		report: checked.report
 	};
 }
 
@@ -186,7 +230,8 @@ function glbReply(
 	checked: GlbCheck,
 	line: string,
 	sheetPath: string,
-	host: Check3dHost
+	host: Check3dHost,
+	history: History
 ): Check3dReply {
 	const sees = checked.png !== null && host.attachSheet(sheetPath, checked.png);
 	const lines = [
@@ -203,11 +248,13 @@ function glbReply(
 		...(checked.invalid ?? []),
 		...(checked.clipProblems ?? []).map((l) => `- ${l}`)
 	];
+	const ok = problems.length === 0;
 	return {
-		text: lines.join('\n'),
-		ok: problems.length === 0,
+		text: withHistory(lines, checked.report, checked.text, checked.brief, ok, history),
+		ok,
 		problems,
-		png: checked.png ?? undefined
+		png: checked.png ?? undefined,
+		report: checked.report
 	};
 }
 
@@ -216,9 +263,11 @@ export async function runCheck3d(
 	args: Record<string, unknown>,
 	host: Check3dHost
 ): Promise<Check3dReply> {
-	const a = parseCheck3dArgs(args);
+	const { [HISTORY_ARG]: last, ...rest } = args;
+	const history: History = { keeps: HISTORY_ARG in args, last: parseSnapshot(last) };
+	const a = parseCheck3dArgs(rest);
 	if (typeof a === 'string') return { error: a };
-	if (a.native) return runNative3d(a, host);
+	if (a.native) return runNative3d(a, host, history);
 	const got = await source(a, host);
 	if ('error' in got || 'text' in got) return got;
 
@@ -232,7 +281,7 @@ export async function runCheck3d(
 	const target = MODULE.test(a.path) || checked.normalisedFrom ? a.out : undefined;
 	const wrote = await writeGlb(a.path, target, checked.bytes, host);
 	if ('error' in wrote) return wrote;
-	return glbReply(a, got, checked, wrote.line, target ?? a.path, host);
+	return glbReply(a, got, checked, wrote.line, target ?? a.path, host, history);
 }
 
 /**
@@ -247,7 +296,7 @@ async function writeGlb(
 ): Promise<{ line: string } | { error: string }> {
 	if (!target) return { line: `Checked ${path} (nothing written).` };
 	const resolved = resolveShellPath(target, host.cwd);
-	const limited = host.writeLimit?.(resolved);
+	const limited = await host.writeLimit?.(resolved);
 	if (limited) return { line: `Did not write ${target}: ${limited}` };
 	const refused = await host.write(resolved, bytes);
 	return refused ? { error: refused } : { line: `Wrote ${target}.` };

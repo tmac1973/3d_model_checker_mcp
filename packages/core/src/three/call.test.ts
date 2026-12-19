@@ -219,9 +219,22 @@ describe('runCheck3d', () => {
 		expect(files.get('/proj/blender.glb')).toEqual([...GLB]);
 	});
 
-	it('refuses a .gltf that points at files beside it', async () => {
-		files.set('/proj/a.gltf', enc(JSON.stringify({ buffers: [{ uri: 'a.bin' }] })));
-		expect((await call({ path: 'a.gltf' })).result).toMatch(/embed its buffers/);
+	it('reads the buffers and images a .gltf points at, into the bytes it checks', async () => {
+		const gltf = { buffers: [{ uri: 'a.bin' }], images: [{ uri: 'tex/bark%20map.jpg' }] };
+		files.set('/proj/m/a.gltf', enc(JSON.stringify(gltf)));
+		files.set('/proj/m/a.bin', [1, 2, 3]);
+		files.set('/proj/m/tex/bark map.jpg', [0xff, 0xd8]);
+		await call({ path: 'm/a.gltf' });
+		const sent = JSON.parse(new TextDecoder().decode(glb.checkGlb.mock.calls[0][0]));
+		expect(sent.buffers[0].uri).toBe('data:application/octet-stream;base64,AQID');
+		expect(sent.images[0].uri).toBe('data:image/jpeg;base64,/9g=');
+	});
+
+	it('refuses a .gltf file outside the folder, or a GPU-compressed image', async () => {
+		files.set('/proj/a.gltf', enc(JSON.stringify({ buffers: [{ uri: '../secret.bin' }] })));
+		expect((await call({ path: 'a.gltf' })).result).toMatch(/must be inside the working folder/);
+		files.set('/proj/b.gltf', enc(JSON.stringify({ images: [{ uri: 'bark.ktx2' }] })));
+		expect((await call({ path: 'b.gltf' })).result).toMatch(/compressed GPU texture/);
 	});
 
 	it('refuses bad arguments', async () => {
@@ -445,9 +458,16 @@ describe('runCheck3d', () => {
 			expect((await call({ path: '/proj/b.js' })).result).toMatch(/inside the working folder/);
 		});
 
-		it('refuses a file that is not a PNG', async () => {
-			files.set('/proj/a.js', enc(uses('bark.jpg')));
-			expect((await call({ path: 'a.js' })).result).toMatch(/only \.png files/);
+		it('reads JPEG and WebP with their own types, and refuses other files', async () => {
+			files.set('/proj/a.js', enc(uses('bark.jpg', 'leaf.webp')));
+			files.set('/proj/bark.jpg', [0xff, 0xd8]);
+			files.set('/proj/leaf.webp', [0x52, 0x49]);
+			await call({ path: 'a.js' });
+			const sent = runner.runBuildModule.mock.calls[0][1].textures;
+			expect(sent['bark.jpg']).toMatch(/^data:image\/jpeg;base64,/);
+			expect(sent['leaf.webp']).toMatch(/^data:image\/webp;base64,/);
+			files.set('/proj/a.js', enc(uses('bark.ktx2')));
+			expect((await call({ path: 'a.js' })).result).toMatch(/only \.png, \.jpg and \.webp files/);
 		});
 
 		it('refuses a PNG over the size limit', async () => {
@@ -457,16 +477,26 @@ describe('runCheck3d', () => {
 			expect(runner.runBuildModule).not.toHaveBeenCalled();
 		});
 
-		it('refuses more than eight PNGs', async () => {
-			const names = Array.from({ length: 9 }, (_, i) => `t${i}.png`);
+		it('refuses more than sixteen images', async () => {
+			const names = Array.from({ length: 17 }, (_, i) => `t${i}.png`);
 			files.set('/proj/a.js', enc(uses(...names)));
-			expect((await call({ path: 'a.js' })).result).toMatch(/names 9 PNGs; use at most 8/);
+			expect((await call({ path: 'a.js' })).result).toMatch(/names 17 images; use at most 16/);
 		});
 
 		it('says which PNG it could not read', async () => {
 			files.set('/proj/m/a.js', enc(uses('bark.png')));
 			expect((await call({ path: 'm/a.js' })).result).toMatch(/Could not read m\/bark\.png/);
 		});
+	});
+});
+
+describe('runCheck3d’s lighting argument', () => {
+	it('passes lighting to the check, and refuses one it does not know', async () => {
+		files.set('/proj/a.js', enc(MODULE));
+		await call({ path: 'a.js', lighting: 'model' });
+		expect(glb.checkGlb.mock.calls[0][1]).toMatchObject({ lighting: 'model' });
+		const bad = await call({ path: 'a.js', lighting: 'torchlight' });
+		expect(bad.result).toBe(JSON.stringify({ error: 'lighting must be "studio" or "model".' }));
 	});
 });
 
@@ -554,6 +584,18 @@ describe('runCheck3d native Three.js mode (glb: false)', () => {
 		);
 	});
 
+	it('passes lighting to the frame', async () => {
+		runner.runBuildModule.mockResolvedValue({
+			glb: null,
+			checked: nativeChecked,
+			errors: [],
+			missingTracks: [],
+			clamped: null
+		});
+		await runCheck3d({ path: 'a.js', glb: false, lighting: 'model' }, host(ctx()));
+		expect(runner.runBuildModule.mock.calls[0][1].inspect).toMatchObject({ lighting: 'model' });
+	});
+
 	it('rejects invalid argument combinations with glb: false or export', async () => {
 		const h = host(ctx());
 		expect(await runCheck3d({ path: 'a.js', glb: false, out: 'a.glb' }, h)).toEqual({
@@ -584,5 +626,80 @@ describe('runCheck3d native Three.js mode (glb: false)', () => {
 			entryKey: '@hx/src/hero.mjs',
 			modules: { '@hx/src/palette.js': 'export const STEEL = 1;\n' }
 		});
+	});
+});
+
+describe('runCheck3d with history', () => {
+	const part = (x: number) => ({ name: 'Body', min: [x, 0, 0], max: [x + 1, 1, 1], triangles: 12 });
+	const report = (x: number, hash: string) => ({
+		hash,
+		triangles: 12,
+		height: 1,
+		bounds: { size: [1, 1, 1] },
+		parts: [part(x)],
+		animations: []
+	});
+	const checked = (x: number, hash: string, extra = {}) => ({
+		bytes: GLB,
+		png: null,
+		invalid: [],
+		clipProblems: [],
+		report: report(x, hash),
+		text: 'FULL',
+		brief: 'BRIEF',
+		...extra
+	});
+	const marker = '\n[check_3d state] ';
+
+	beforeEach(() => files.set('/proj/a.js', enc(MODULE)));
+
+	async function check(args: Record<string, unknown>) {
+		const reply = await runCheck3d(args, host(ctx()));
+		if ('error' in reply) throw new Error(reply.error);
+		return reply;
+	}
+
+	it('gives the brief report on a clean pass, and the snapshot back when asked', async () => {
+		glb.checkGlb.mockResolvedValue(checked(0, 'a'));
+		const reply = await check({ path: 'a.js', __haruspex_last_check: null });
+		const [text, state] = reply.text.split(marker);
+		expect(text).toBe('Wrote a.glb.\nBRIEF');
+		expect(JSON.parse(state)).toMatchObject({ v: 1, hash: 'a', triangles: 12 });
+	});
+
+	it('keeps the full report when something fails', async () => {
+		glb.checkGlb.mockResolvedValue(
+			checked(0, 'a', { clipProblems: ['Clip "Walk": off the floor by 4 cm at 0.5 s.'] })
+		);
+		const reply = await check({ path: 'a.js' });
+		expect(reply.text.split('\n').slice(0, 2)).toEqual(['Wrote a.glb.', 'FULL']);
+	});
+
+	it('says what changed since the last check, after the first line', async () => {
+		glb.checkGlb.mockResolvedValue(checked(0, 'a'));
+		const first = await check({ path: 'a.js', __haruspex_last_check: null });
+		const last = JSON.parse(first.text.split(marker)[1]);
+		glb.checkGlb.mockResolvedValue(checked(0.5, 'b'));
+		const moved = await check({ path: 'a.js', __haruspex_last_check: last });
+		expect(moved.text.split('\n').slice(0, 3)).toEqual([
+			'Wrote a.glb.',
+			'Since the last check: moved Body (50 cm).',
+			'BRIEF'
+		]);
+		glb.checkGlb.mockResolvedValue(checked(0, 'a'));
+		const same = await check({ path: 'a.js', __haruspex_last_check: last });
+		expect(same.text.split('\n')[1]).toBe('Nothing changed since the last check.');
+	});
+
+	it('sends no snapshot without the history argument, or when the build fails', async () => {
+		glb.checkGlb.mockResolvedValue(checked(0, 'a'));
+		expect((await check({ path: 'a.js' })).text).not.toContain(marker);
+		runner.runBuildModule.mockResolvedValue({
+			glb: null,
+			errors: [{ kind: 'error', message: 'x is not defined', line: 3, file: 'build' }],
+			missingTracks: []
+		});
+		const failed = await check({ path: 'a.js', __haruspex_last_check: null });
+		expect(failed.text).not.toContain(marker);
 	});
 });

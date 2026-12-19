@@ -4,6 +4,7 @@
  */
 import type { CheckOptions } from '../glb/check.ts';
 import type { ClipFlags } from '../glb/motion.ts';
+import { LIGHTINGS, type Lighting } from '../glb/lighting.ts';
 import { defaultGlbPath, MODEL_FILE as MODEL, MODULE_FILE as MODULE } from './output.ts';
 
 export const CHECK_3D_DESCRIPTION = `Build a 3D model from a Three.js module you write, inspect a native Three.js module directly without writing a .glb (glb: false), or check a .glb made another way (Blender). Returns size, parts and problems, and a render sheet (front, right, back, left, top, three-quarter, over a floor grid whose spacing is labelled). View names are where the camera stands as you face the model's front: "right" looks from +x and so shows the model's own left side.
@@ -20,7 +21,7 @@ export default function build(THREE, kit) {
 }
 \`\`\`
 For a Three.js game where you do not want a .glb, pass \`glb: false\`: the live Three.js Object3D is inspected and rendered directly (no GLTFExporter, no glTF validation, no .glb written — supports ShaderMaterial, MeshToonMaterial, Points, Lines, InstancedMesh, etc.).
-Animate with tracks on named nodes, e.g. new THREE.QuaternionKeyframeTrack('Shin_L.quaternion', [0, 0.5], [...]); every call checks each clip, and clip: "Walk" shows it moving. A walk or run plays in place: the body stays over the origin and planted feet move back (-z) at one steady speed. A loop ends on its first pose at the same speed; a one-shot starts and ends at rest. Names decide which clips loop (Idle, Walk, Run, Fly, Hover, Swim) and which may leave the floor (runs, jumps, flight); pass clips to say otherwise. Clips may live in their own module, passed as anim: its default export animate(THREE, object, kit) gets the built object and returns an array of AnimationClip. kit.texture('textures/bark.png') gives a Texture from a PNG next to the module; pass the path as a string literal. To change an existing clip, call check_3d with clip on it first, before editing, and after each change; look at poses this way, not with scripts of your own.
+Animate with tracks on named nodes, e.g. new THREE.QuaternionKeyframeTrack('Shin_L.quaternion', [0, 0.5], [...]); every call checks each clip, and clip: "Walk" shows it moving. A walk or run plays in place: the body stays over the origin and planted feet move back (-z) at one steady speed. A loop ends on its first pose at the same speed; a one-shot starts and ends at rest. Names decide which clips loop (Idle, Walk, Run, Fly, Hover, Swim) and which may leave the floor (runs, jumps, flight); pass clips to say otherwise. Clips may live in their own module, passed as anim: its default export animate(THREE, object, kit) gets the built object and returns an array of AnimationClip. kit.texture('textures/bark.jpg') gives an sRGB Texture from a PNG, JPEG or WebP next to the module (pass the path as a string literal; at most 16); for a normal, roughness, metalness or ao map set its colorSpace = THREE.NoColorSpace. A .gltf may keep its buffers and images in files beside it. To change an existing clip, call check_3d with clip on it first, before editing, and after each change; look at poses this way, not with scripts of your own.
 Name every mesh and material. Units are metres, y is up, the front faces +z.`;
 
 /** The JSON schema of `check_3d`'s arguments. */
@@ -80,6 +81,12 @@ export const CHECK_3D_PARAMETERS = {
 				type: 'object',
 				properties: { loop: { type: 'boolean' }, airborne: { type: 'boolean' } }
 			}
+		},
+		lighting: {
+			type: 'string',
+			enum: ['studio', 'model'],
+			description:
+				'How the sheet is lit. "studio" (default): grey backdrop, sky and key light, and a soft room reflected in metal and gloss. "model": only the lights in the model itself (and, for a module returning a THREE.Scene, its environment and background), on a dark backdrop, to see it as your game lights it.'
 		},
 		spec_height: {
 			type: 'number',
@@ -207,6 +214,10 @@ export function parseCheck3dArgs(args: Record<string, unknown>): ParsedCheck3dAr
 	if (bad) return bad;
 	const flags = clipFlagsArg(args.clips);
 	if (typeof flags === 'string') return flags;
+	const { lighting } = args;
+	if (lighting !== undefined && !LIGHTINGS.includes(lighting as Lighting)) {
+		return 'lighting must be "studio" or "model".';
+	}
 	const out = nat.native
 		? { out: undefined }
 		: outPath(args.out, path, height !== undefined || ground === true);
@@ -224,6 +235,7 @@ export function parseCheck3dArgs(args: Record<string, unknown>): ParsedCheck3dAr
 			clip: typeof clip === 'string' ? clip.trim() : undefined,
 			view: typeof view === 'string' ? view.trim() : undefined,
 			specHeight: spec as number | undefined,
+			lighting: lighting as Lighting | undefined,
 			clips: flags
 		}
 	};

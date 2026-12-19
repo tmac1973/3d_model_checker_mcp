@@ -55,7 +55,7 @@ export interface ModuleRunOptions extends ModulePageExtra {
 	timeoutMs?: number;
 	/** An animation module's source: its `animate(THREE, object, kit)` adds clips. */
 	anim?: string;
-	/** The PNGs the modules use, as data URLs keyed by the path `kit.texture` is called with. */
+	/** The images the modules use, as data URLs keyed by the path `kit.texture` is called with. */
 	textures?: Record<string, string>;
 }
 
@@ -278,7 +278,7 @@ function scriptJson(value: unknown): string {
 
 /**
  * The page that runs `source` (and `animSource`), with the kit loaded from the
- * app's origin and `textures` (path → PNG data URL) for `kit.texture`.
+ * app's origin and `textures` (path → image data URL) for `kit.texture`.
  */
 export function modulePage(
 	source: string,

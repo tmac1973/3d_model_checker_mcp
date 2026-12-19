@@ -172,3 +172,42 @@ describe('inspectGlb', () => {
 		expect(r.heaviest[0].name).toBe('Ball');
 	});
 });
+
+describe('meshShape edges', () => {
+	it('counts boundary and non-manifold edges', () => {
+		// Three triangles on one edge: a fin, not a surface.
+		const geo = new THREE.BufferGeometry();
+		geo.setAttribute(
+			'position',
+			new THREE.Float32BufferAttribute(
+				[0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+				3
+			)
+		);
+		expect(meshShape(geo, 1e-5)).toMatchObject({ boundary: 6, nonManifold: 1 });
+		expect(meshShape(new THREE.BoxGeometry(1, 1, 1), 1e-5)).toMatchObject({
+			boundary: 0,
+			nonManifold: 0
+		});
+	});
+});
+
+describe('inspectGlb texture maps', () => {
+	it('lists every map a material has, and warns of a data map held as sRGB', () => {
+		const normal = new THREE.Texture();
+		normal.colorSpace = THREE.SRGBColorSpace;
+		const rough = new THREE.Texture();
+		const mat = new THREE.MeshStandardMaterial({ normalMap: normal, roughnessMap: rough });
+		mat.name = 'Stone';
+		const wall = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), mat);
+		wall.name = 'Wall';
+		const r = inspectGlb(THREE, { scene: wall, animations: [] });
+		expect(r.materials[0].maps).toEqual(['normal', 'roughness']);
+		expect(r.warnings).toContain(
+			"Material 'Stone' has its normal map in sRGB; set colorSpace = THREE.NoColorSpace on it, or it shades wrong."
+		);
+		normal.colorSpace = THREE.NoColorSpace;
+		const fixed = inspectGlb(THREE, { scene: wall, animations: [] });
+		expect(fixed.warnings.some((w) => w.includes('sRGB'))).toBe(false);
+	});
+});

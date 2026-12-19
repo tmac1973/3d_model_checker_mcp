@@ -15,18 +15,23 @@ import { inspectObject3d, type ObjectCheckOptions } from '../glb/inspectObject.t
 import { checkedMergeGeometries } from './merge.ts';
 import { createNoise, random } from './noise.ts';
 
-/** The module's PNGs by the path it wrote, filled by the runner before it runs (`textures.ts`). */
+/** The module's images by the path it wrote, filled by the runner before it runs (`textures.ts`). */
 const textures = new Map<string, THREE.Texture>();
 
-/** The texture for a PNG the module named as a string literal. */
+/**
+ * A texture for an image the module named as a string literal. Each call
+ * gets its own Texture over the same image, sRGB as a colour map wants, so a
+ * module can set one use's colorSpace, repeat or offset without changing
+ * another's.
+ */
 function texture(path: string): THREE.Texture {
 	const t = textures.get(path);
 	if (!t) {
 		throw new Error(
-			`kit.texture("${path}"): no such PNG next to the module (paths are read before build runs, so pass a string literal).`
+			`kit.texture("${path}"): no such image next to the module (paths are read before build runs, so pass a string literal).`
 		);
 	}
-	return t;
+	return t.clone();
 }
 
 /** What a build module's `build(THREE, kit)` gets as `kit`. */

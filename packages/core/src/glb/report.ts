@@ -8,6 +8,11 @@
 import type { BufferGeometry, Material, Mesh, Object3D, Texture } from 'three';
 import type { LoadedGlb, Three } from './load.ts';
 import { drawCallsOf, facingOf, unnamedMaterials, worthMerging } from './gameReady.ts';
+import { sceneHash } from './checkDiff.ts';
+import { meshShape, type MeshShape } from './meshShape.ts';
+import { nearGaps, type NearGap } from './nearGap.ts';
+
+export { meshShape, type MeshShape };
 
 export type Vec3 = [number, number, number];
 
@@ -24,6 +29,10 @@ export interface PartInfo {
 	triangles: number;
 	material: string;
 	doubleSided: boolean;
+	/** Edges only one face uses, after welding: 0 for a closed mesh. */
+	boundaryEdges: number;
+	/** Edges three or more faces share. */
+	nonManifoldEdges: number;
 }
 
 export interface MaterialInfo {
@@ -36,6 +45,39 @@ export interface MaterialInfo {
 	transparent: boolean;
 	/** The colour map's size, `[w, h]`, when there is one. */
 	map: [number, number] | null;
+	/** Its other maps, by short name (`MAP_SLOTS`): normal, roughness and so on. */
+	maps: string[];
+}
+
+/** A material's maps other than the colour map, by short name, colour ones first. */
+const MAP_SLOTS: [slot: string, name: string, colour: boolean][] = [
+	['emissiveMap', 'emissive', true],
+	['specularColorMap', 'specular colour', true],
+	['sheenColorMap', 'sheen colour', true],
+	['normalMap', 'normal', false],
+	['roughnessMap', 'roughness', false],
+	['metalnessMap', 'metalness', false],
+	['aoMap', 'ao', false],
+	['bumpMap', 'bump', false],
+	['displacementMap', 'displacement', false],
+	['alphaMap', 'alpha', false],
+	['lightMap', 'light', true],
+	['clearcoatNormalMap', 'clearcoat normal', false],
+	['clearcoatRoughnessMap', 'clearcoat roughness', false],
+	['transmissionMap', 'transmission', false],
+	['thicknessMap', 'thickness', false]
+];
+
+/**
+ * The data maps (normal, roughness and the like) a material holds as sRGB.
+ * Their values are numbers, not colours: decoded as sRGB they come out wrong,
+ * so a normal map bends the light the wrong way.
+ */
+function srgbDataMaps(THREE: Three, m: Material): string[] {
+	const any = m as unknown as Record<string, Texture | null | undefined>;
+	return MAP_SLOTS.filter(
+		([slot, , colour]) => !colour && any[slot]?.colorSpace === THREE.SRGBColorSpace
+	).map(([, name]) => name);
 }
 
 export interface GlbReport {
@@ -52,6 +94,8 @@ export interface GlbReport {
 	parts: PartInfo[];
 	/** Parts whose box touches no other part's. */
 	floating: string[];
+	/** Parts that touch no other part's surface but miss one by a hair (`nearGap.ts`). */
+	nearGaps: NearGap[];
 	/** Parts wholly inside another, opaque and closed, part's volume. */
 	buried: { part: string; inside: string }[];
 	/** Parts tiny next to the whole asset. */
@@ -65,6 +109,8 @@ export interface GlbReport {
 	materials: MaterialInfo[];
 	textures: [number, number][];
 	animations: { name: string; duration: number; tracks: number }[];
+	/** What the scene holds, hashed (`sceneHash`): the same model hashes the same. */
+	hash: string;
 }
 
 export interface InspectOptions {
@@ -138,53 +184,6 @@ function texturesOf(m: Material): Texture[] {
 function textureSize(t: Texture): [number, number] | null {
 	const img = t.image as { width?: number; height?: number } | null | undefined;
 	return img?.width && img?.height ? [img.width, img.height] : null;
-}
-
-/**
- * Boundary edges and signed volume of a mesh's triangles, after welding its
- * vertices by position: a GLB splits vertices at UV and normal seams, so
- * without the weld nearly every mesh would look open.
- */
-export function meshShape(geo: BufferGeometry, weld: number): { boundary: number; volume: number } {
-	const pos = geo.getAttribute('position');
-	if (!pos) return { boundary: 0, volume: 0 };
-	const ids = new Map<string, number>();
-	const welded: number[] = [];
-	for (let i = 0; i < pos.count; i++) {
-		const key = `${Math.round(pos.getX(i) / weld)},${Math.round(pos.getY(i) / weld)},${Math.round(pos.getZ(i) / weld)}`;
-		let id = ids.get(key);
-		if (id === undefined) {
-			id = ids.size;
-			ids.set(key, id);
-		}
-		welded.push(id);
-	}
-	const index = geo.index;
-	const tris = triangleCount(geo);
-	const edges = new Map<string, number>();
-	let volume = 0;
-	for (let t = 0; t < tris; t++) {
-		const v = [0, 1, 2].map((k) => (index ? index.getX(t * 3 + k) : t * 3 + k));
-		const [a, b, c] = v;
-		volume +=
-			(pos.getX(a) * (pos.getY(b) * pos.getZ(c) - pos.getZ(b) * pos.getY(c)) -
-				pos.getY(a) * (pos.getX(b) * pos.getZ(c) - pos.getZ(b) * pos.getX(c)) +
-				pos.getZ(a) * (pos.getX(b) * pos.getY(c) - pos.getY(b) * pos.getX(c))) /
-			6;
-		const w = v.map((i) => welded[i]);
-		for (const [p, q] of [
-			[w[0], w[1]],
-			[w[1], w[2]],
-			[w[2], w[0]]
-		]) {
-			if (p === q) continue;
-			const key = p < q ? `${p}-${q}` : `${q}-${p}`;
-			edges.set(key, (edges.get(key) ?? 0) + 1);
-		}
-	}
-	let boundary = 0;
-	for (const n of edges.values()) if (n === 1) boundary++;
-	return { boundary, volume };
 }
 
 function overlaps(a: PartInfo, b: PartInfo, slack: number): boolean {
@@ -278,21 +277,25 @@ function materialInfo(THREE: Three, m: Material): MaterialInfo {
 		metalness: typeof any.metalness === 'number' ? any.metalness : null,
 		roughness: typeof any.roughness === 'number' ? any.roughness : null,
 		transparent: m.transparent,
-		map: any.map ? textureSize(any.map) : null
+		map: any.map ? textureSize(any.map) : null,
+		maps: MAP_SLOTS.filter(([slot]) => (any as unknown as Record<string, unknown>)[slot]).map(
+			([, name]) => name
+		)
 	};
 }
 
-/** The warnings about one mesh's faces and normals, and whether it is closed. */
+/** The warnings about one mesh's faces and normals, and its shape. */
 function meshWarnings(
 	THREE: Three,
 	mesh: Mesh,
 	name: string,
 	weld: number
-): { out: string[]; closed: boolean } {
+): { out: string[]; shape: MeshShape } {
 	const out: string[] = [];
 	const geo = mesh.geometry;
 	if (!geo.getAttribute('normal')) out.push(`'${name}' has no normals.`);
-	const { boundary, volume } = meshShape(geo, weld);
+	const shape = meshShape(geo, weld);
+	const { boundary, volume } = shape;
 	const oneSided = materialsOf(mesh).some((m) => m.side === THREE.FrontSide);
 	if (boundary > 0 && oneSided) {
 		out.push(
@@ -303,7 +306,7 @@ function meshWarnings(
 	if (boundary === 0 && volume < -1e-12) {
 		out.push(`'${name}' has its faces pointing inward.`);
 	}
-	return { out, closed: boundary === 0 };
+	return { out, shape };
 }
 
 /** Each mesh's part info, shape warnings and materials, in one pass. */
@@ -323,19 +326,32 @@ function readMeshes(THREE: Three, meshes: Mesh[], weld: number) {
 		}
 		const mats = materialsOf(mesh);
 		const mb = new THREE.Box3().setFromObject(mesh);
+		const shape = meshWarnings(THREE, mesh, name, weld);
 		parts.push({
 			name,
 			min: vec(mb.min),
 			max: vec(mb.max),
 			triangles: triangleCount(geo),
 			material: mats[0]?.name || '(unnamed)',
-			doubleSided: mats.every((m) => m.side === THREE.DoubleSide)
+			doubleSided: mats.every((m) => m.side === THREE.DoubleSide),
+			boundaryEdges: shape.shape.boundary,
+			nonManifoldEdges: shape.shape.nonManifold
 		});
-		const shape = meshWarnings(THREE, mesh, name, weld);
 		warnings.push(...shape.out);
-		closed.push(shape.closed);
+		closed.push(shape.shape.boundary === 0);
 		for (const m of mats) {
-			if (!materials.has(m.uuid)) materials.set(m.uuid, materialInfo(THREE, m));
+			if (!materials.has(m.uuid)) {
+				materials.set(m.uuid, materialInfo(THREE, m));
+				const srgb = srgbDataMaps(THREE, m);
+				if (srgb.length) {
+					const label = m.name || name;
+					warnings.push(
+						srgb.length > 1
+							? `Material '${label}' has its ${srgb.join(', ')} maps in sRGB; set colorSpace = THREE.NoColorSpace on them, or they shade wrong.`
+							: `Material '${label}' has its ${srgb[0]} map in sRGB; set colorSpace = THREE.NoColorSpace on it, or it shades wrong.`
+					);
+				}
+			}
 			for (const t of texturesOf(m)) {
 				const s = textureSize(t);
 				if (s && !textures.has(t.uuid)) textures.set(t.uuid, s);
@@ -445,6 +461,7 @@ export function inspectGlb(THREE: Three, gltf: LoadedGlb, opts: InspectOptions =
 		hiddenInside(THREE, meshes[i], meshes[j]);
 	const relations =
 		dim > 0 ? partRelations(parts, dim, hidden) : { floating: [], buried: [], outliers: [] };
+	const gaps = dim > 0 ? nearGaps(THREE, meshes, parts, closed, dim, relations.floating) : [];
 	return {
 		bounds,
 		height: bounds.size[1],
@@ -456,6 +473,7 @@ export function inspectGlb(THREE: Three, gltf: LoadedGlb, opts: InspectOptions =
 		mergedDrawCalls: calls.merged,
 		parts,
 		...relations,
+		nearGaps: gaps,
 		heaviest: [...parts]
 			.sort((a, b) => b.triangles - a.triangles)
 			.slice(0, 5)
@@ -463,6 +481,7 @@ export function inspectGlb(THREE: Three, gltf: LoadedGlb, opts: InspectOptions =
 		problems,
 		warnings,
 		materials: [...materials.values()],
+		hash: sceneHash(meshes, gltf.animations, JSON.stringify([...materials.values()])),
 		textures: [...textures.values()],
 		animations: gltf.animations.map((a) => ({
 			name: a.name,

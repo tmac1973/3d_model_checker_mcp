@@ -7,6 +7,8 @@
 export {
 	CHECK_3D_DESCRIPTION,
 	CHECK_3D_PARAMETERS,
+	HISTORY_ARG,
+	STATE_MARKER,
 	runCheck3d,
 	type Check3dHost,
 	type Check3dReply
