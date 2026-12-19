@@ -127,6 +127,16 @@ Everything runs in one headless Chromium page, because the render sheets need We
 - `packages/core`, `3d_model_checker_core`: the checks, the render sheets and the module runner. It runs in any browser page, given a `Check3dHost` for files and a sandboxed frame. Haruspex hosts it in its webview.
 - `packages/mcp`, `3d_model_checker_mcp`: the server.
 
+### Releasing the core
+
+Haruspex depends on the core through a tarball on a GitHub release. To cut one, set the version in `packages/core/package.json` (and the server's dependency on it), merge, then push a tag that matches it:
+
+```bash
+git tag core-v0.2.0 && git push origin core-v0.2.0
+```
+
+The `Release core` workflow builds, checks and tests the package, then attaches `3d_model_checker_core-<version>.tgz` to a release named after the tag.
+
 ## Development
 
 ```bash
