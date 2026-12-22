@@ -28,7 +28,7 @@
 		"test": "vitest run"
 	},
 	"peerDependencies": {
-		"three": ">=0.187.0 <0.188.0"
+		"three": ">=0.187.0 <0.189.0"
 	},
 	"dependencies": {
 		"gltf-validator": "2.0.0-dev.3.10"
@@ -36,6 +36,6 @@
 	"devDependencies": {
 		"@types/three": "0.187.0",
 		"jsdom": "^31.0.0",
-		"three": "0.187.0"
+		"three": "0.188.0"
 	}
 }
