@@ -97,6 +97,18 @@ Units are metres, y is up and the front faces +z. The tool's description tells t
 
 A `.gltf` can keep its buffers and images in files beside it, the way most exporters write one. The server reads them, as long as they're inside `--root`.
 
+### Models from an image-to-3D generator
+
+Generators like TRELLIS.2 hand back one mesh, about a metre tall, centred on the origin, with nothing named. One call puts that right and writes a copy, leaving the original alone:
+
+```json
+{ "path": "goblin.glb", "out": "goblin_game.glb", "height": 1.2, "ground": true, "name": "Goblin" }
+```
+
+`height`, `ground` and `name` change only the file's JSON. Meshes, textures and clips are copied byte for byte, so nothing is recompressed and extensions survive. `name` fills in missing names and never replaces one that's there.
+
+Two warnings are aimed at these files. One is for an opaque material whose colour map is see-through where the mesh uses it, which is how a generator's hair ends up as a flat white cap. The other is for more than 8 MB of textures. The checker doesn't reduce triangles or repaint anything, so set the triangle count and texture size in the generator.
+
 ### Lighting
 
 The sheet is lit as a studio by default: a grey backdrop, a sky light, a key light that follows each camera, and a plain room that shiny surfaces reflect, so metal and gloss look the way they would under an environment map rather than flat and dark.

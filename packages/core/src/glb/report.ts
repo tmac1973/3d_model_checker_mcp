@@ -11,6 +11,7 @@ import { drawCallsOf, facingOf, unnamedMaterials, worthMerging } from './gameRea
 import { sceneHash } from './checkDiff.ts';
 import { meshShape, type MeshShape } from './meshShape.ts';
 import { nearGaps, type NearGap } from './nearGap.ts';
+import { opaqueAlphaWarnings } from './opaqueAlpha.ts';
 
 export { meshShape, type MeshShape };
 
@@ -118,6 +119,8 @@ export interface InspectOptions {
 	maxTriangles?: number;
 	/** The height it should be (m), as a spec says: warn when it is off by over `HEIGHT_TOLERANCE`. */
 	specHeight?: number;
+	/** The file's images and their bytes, and the whole file's: warn when the images are heavy. */
+	textures?: { images: number; bytes: number; file: number };
 	/** Native Three.js object (not a GLB): allow non-mesh renderables and skip engine-only warnings. */
 	native?: boolean;
 }
@@ -127,6 +130,8 @@ export const HEIGHT_TOLERANCE = 0.1;
 
 /** Past this, a texture is warned about. */
 export const MAX_TEXTURE_EDGE = 2048;
+/** Past this many bytes of images in one file, they are warned about. */
+export const MAX_TEXTURE_BYTES = 8_000_000;
 /** A part's box is grown by this share of the asset's largest dimension before testing contact. */
 const CONTACT_SLACK = 0.01;
 /** Parts under this share of the asset's largest dimension are outliers. */
@@ -447,6 +452,14 @@ export function inspectGlb(THREE: Three, gltf: LoadedGlb, opts: InspectOptions =
 			warnings.push(`A ${w}×${h} texture is over ${MAX_TEXTURE_EDGE} px on a side.`);
 		}
 	}
+	if (opts.textures && opts.textures.bytes > MAX_TEXTURE_BYTES) {
+		const { images, bytes, file } = opts.textures;
+		const mb = (n: number) => (n / 1e6).toFixed(1);
+		warnings.push(
+			`Textures take ${mb(bytes)} of the file's ${mb(file)} MB (${images} image${images === 1 ? '' : 's'}): make them smaller, or save them as WebP or JPEG.`
+		);
+	}
+	warnings.push(...opaqueAlphaWarnings(THREE, root));
 	const triangles = parts.reduce((n, p) => n + p.triangles, 0);
 	const calls = drawCallsOf(THREE, gltf);
 	warnings.push(...gameWarnings(THREE, root, calls, bounds, opts));

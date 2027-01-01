@@ -24,8 +24,8 @@ const FLASK = `export default function build(THREE) {
 }
 `;
 
-/** A 2 × 2 RGB PNG, so a texture has something real to decode. */
-function png(): Buffer {
+/** A 2 × 2 PNG, so a texture has something real to decode: RGB, or RGBA with no alpha at all. */
+function png(clear = false): Buffer {
 	const chunk = (type: string, data: Buffer) => {
 		const body = Buffer.concat([Buffer.from(type), data]);
 		const out = Buffer.alloc(12 + data.length);
@@ -37,8 +37,12 @@ function png(): Buffer {
 	const header = Buffer.alloc(13);
 	header.writeUInt32BE(2, 0);
 	header.writeUInt32BE(2, 4);
-	header.set([8, 2, 0, 0, 0], 8);
-	const rows = Buffer.from([0, 200, 120, 40, 90, 60, 20, 0, 90, 60, 20, 200, 120, 40]);
+	header.set([8, clear ? 6 : 2, 0, 0, 0], 8);
+	const [a, b] = [
+		[200, 120, 40],
+		[90, 60, 20]
+	].map((c) => (clear ? [...c, 1] : c));
+	const rows = Buffer.from([0, ...a, ...b, 0, ...b, ...a]);
 	return Buffer.concat([
 		Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
 		chunk('IHDR', header),
@@ -189,10 +193,15 @@ beforeAll(async () => {
 	}
 	mkdirSync(join(root, 'tex'));
 	writeFileSync(join(root, 'tex', 'wood.png'), png());
+	writeFileSync(join(root, 'tex', 'clear.png'), png(true));
 	writeFileSync(join(root, 'bright.glb'), brightTriangle());
 	const leaf = leafGltf();
 	writeFileSync(join(root, 'leaf.gltf'), leaf.gltf);
 	writeFileSync(join(root, 'leaf.bin'), leaf.bin);
+	writeFileSync(
+		join(root, 'ghost.gltf'),
+		leaf.gltf.replace('wood.png', 'clear.png').replaceAll(/"name":"(Leaf|Bark)",/g, '')
+	);
 	writeFileSync(join(base, 'outside.js'), FLASK);
 	client = new Client({ name: 'test', version: '0' });
 	await client.connect(
@@ -253,6 +262,27 @@ describe('check_3d over MCP', () => {
 		expect(r.isError).toBe(false);
 		expect(r.text).toMatch(/^Wrote leaf\.glb\./);
 		expect(readFileSync(join(root, 'leaf.glb')).toString('latin1')).toContain('image/png');
+	});
+
+	it('scales, grounds and names a generated model without touching its texture', async () => {
+		const r = await call({
+			path: 'ghost.gltf',
+			height: 2,
+			ground: true,
+			name: 'Ghost',
+			out: 'ghost.glb'
+		});
+		expect(r.isError).toBe(false);
+		expect(r.text).toMatch(/^Wrote ghost\.glb\.\nNamed mesh Ghost and material Ghost_mat\./);
+		expect(r.text).toContain('2.00 × 2.00 × 0.00 m');
+		expect(r.text).not.toContain('no name');
+		expect(r.text).not.toContain('glTF validation');
+		expect(r.text).toContain(
+			"Material 'Ghost_mat' is opaque, but its colour map is see-through over 100%"
+		);
+		// A canvas would round the colour under alpha 1 to 0 or 255.
+		const image = readFileSync(join(root, 'tex', 'clear.png'));
+		expect(readFileSync(join(root, 'ghost.glb')).includes(image)).toBe(true);
 	});
 
 	it("lights the sheet by the model's own lights, and says when it has none", async () => {

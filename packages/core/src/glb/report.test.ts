@@ -193,6 +193,19 @@ describe('meshShape edges', () => {
 });
 
 describe('inspectGlb texture maps', () => {
+	it('warns of heavy images, and not of light ones', () => {
+		const look = (bytes: number) =>
+			inspectGlb(
+				THREE,
+				{ scene: scene(box('a')), animations: [] },
+				{ textures: { images: 3, bytes, file: bytes + 900_000 } }
+			).warnings;
+		expect(look(20_100_000)).toEqual([
+			"Textures take 20.1 of the file's 21.0 MB (3 images): make them smaller, or save them as WebP or JPEG."
+		]);
+		expect(look(5_000_000)).toEqual([]);
+	});
+
 	it('lists every map a material has, and warns of a data map held as sRGB', () => {
 		const normal = new THREE.Texture();
 		normal.colorSpace = THREE.SRGBColorSpace;
