@@ -219,6 +219,36 @@ describe('runCheck3d', () => {
 		expect(files.get('/proj/blender.glb')).toEqual([...GLB]);
 	});
 
+	it('names the unnamed parts of a .glb into a copy, and says what it named', async () => {
+		files.set('/proj/goblin.glb', [...GLB]);
+		expect((await call({ path: 'goblin.glb', name: 'Goblin' })).result).toMatch(/Pass out/);
+		for (const name of ['', '  ', 'a/b', 'a.b', 7, 'x'.repeat(65)]) {
+			const bad = await call({ path: 'goblin.glb', out: 'g.glb', name });
+			expect(bad.result).toMatch(/name must be a name/);
+		}
+		const named = (meshes: string[], materials: string[]) =>
+			glb.checkGlb.mockResolvedValueOnce({
+				bytes: NORMALISED,
+				report: {},
+				text: 'x',
+				png: null,
+				named: { meshes, materials }
+			});
+		const run = async () =>
+			(await call({ path: 'goblin.glb', out: 'g.glb', name: ' Goblin ' })).result.split('\n');
+		named(['Goblin'], ['Goblin_mat']);
+		expect((await run()).slice(0, 2)).toEqual([
+			'Wrote g.glb.',
+			'Named mesh Goblin and material Goblin_mat.'
+		]);
+		expect(glb.checkGlb.mock.calls[0][1]).toMatchObject({ name: 'Goblin' });
+		expect(files.get('/proj/g.glb')).toEqual([...NORMALISED]);
+		named(['Goblin_1', 'Goblin_2', 'Goblin_3'], []);
+		expect((await run())[1]).toBe('Named meshes Goblin_1 to Goblin_3.');
+		named([], []);
+		expect((await run())[1]).toBe('Nothing to name: every mesh and material has a name already.');
+	});
+
 	it('reads the buffers and images a .gltf points at, into the bytes it checks', async () => {
 		const gltf = { buffers: [{ uri: 'a.bin' }], images: [{ uri: 'tex/bark%20map.jpg' }] };
 		files.set('/proj/m/a.gltf', enc(JSON.stringify(gltf)));
@@ -604,6 +634,10 @@ describe('runCheck3d native Three.js mode (glb: false)', () => {
 		expect(await runCheck3d({ path: 'a.js', glb: false, ground: true }, h)).toEqual({
 			error:
 				'height and ground only apply when writing a .glb; with glb: false, scale or ground the object in your module.'
+		});
+		expect(await runCheck3d({ path: 'a.js', glb: false, name: 'Hero' }, h)).toEqual({
+			error:
+				'name only applies when writing a .glb; with glb: false, name the meshes in your module.'
 		});
 		expect(await runCheck3d({ path: 'a.glb', glb: false }, h)).toEqual({
 			error: 'glb: false works only with a .js or .mjs module.'

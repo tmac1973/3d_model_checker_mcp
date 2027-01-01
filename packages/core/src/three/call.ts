@@ -242,6 +242,7 @@ function glbReply(
 		line,
 		...missingLine(got.missing),
 		...clampedLine(got.clamped),
+		...namedLine(checked.named),
 		checked.text,
 		...unknownClipsLine(a.opts.clips, checked.report),
 		...animBesideLine(got.animBeside, checked.report),
@@ -283,7 +284,8 @@ export async function runCheck3d(
 		return { text: checkFailed(checked, a.path), ok: false, problems };
 	}
 
-	const target = MODULE.test(a.path) || checked.normalisedFrom ? a.out : undefined;
+	const changed = checked.normalisedFrom || a.opts.name;
+	const target = MODULE.test(a.path) || changed ? a.out : undefined;
 	const wrote = await writeGlb(a.path, target, checked.bytes, host);
 	if ('error' in wrote) return wrote;
 	return glbReply(a, got, checked, wrote.line, target ?? a.path, host, history);
@@ -305,6 +307,24 @@ async function writeGlb(
 	if (limited) return { line: `Did not write ${target}: ${limited}` };
 	const refused = await host.write(resolved, bytes);
 	return refused ? { error: refused } : { line: `Wrote ${target}.` };
+}
+
+/** What the name argument named, or that it had nothing to name. */
+function namedLine(named: GlbCheck['named']): string[] {
+	if (!named) return [];
+	const list = (one: string, many: string, names: string[]) => {
+		if (!names.length) return [];
+		return [names.length > 1 ? `${many} ${names[0]} to ${names.at(-1)}` : `${one} ${names[0]}`];
+	};
+	const given = [
+		...list('mesh', 'meshes', named.meshes),
+		...list('material', 'materials', named.materials)
+	];
+	return [
+		given.length
+			? `Named ${given.join(' and ')}.`
+			: 'Nothing to name: every mesh and material has a name already.'
+	];
 }
 
 /** What a failed check says: its problems, and the argument or file to fix. */

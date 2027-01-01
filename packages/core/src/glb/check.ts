@@ -9,9 +9,10 @@ import {
 	type ObjectCheck,
 	type ObjectCheckOptions
 } from './inspectObject.ts';
+import { imageBytes } from './gltfJson.ts';
 import { disposeTree, loadGlb } from './load.ts';
-import { normaliseGlb, type NormaliseOptions } from './normalise.ts';
-import { inspectGlb, type Bounds } from './report.ts';
+import { normaliseGlb, type Named, type NormaliseOptions } from './normalise.ts';
+import { inspectGlb, type Bounds, type InspectOptions } from './report.ts';
 import { validateGlb } from './validate.ts';
 
 export type { GlbProblems };
@@ -23,11 +24,23 @@ export interface GlbCheck extends ObjectCheck {
 	bytes: Uint8Array;
 	/** The bounds before normalisation, when it was asked for. */
 	normalisedFrom?: Bounds;
+	/** What `name` named, when it was passed. */
+	named?: Named;
 	/**
 	 * The glTF validator's issues, one line per kind; empty when it found none.
 	 * Not run for a clip's motion sheet: the file is the one the still check saw.
 	 */
 	invalid: string[];
+}
+
+/** What the report is asked for, with what only the file's bytes can say. */
+function inspectOptions(bytes: Uint8Array, opts: CheckOptions): InspectOptions {
+	const images = imageBytes(bytes);
+	return {
+		maxTriangles: opts.maxTriangles,
+		specHeight: opts.specHeight,
+		textures: images ? { ...images, file: bytes.length } : undefined
+	};
 }
 
 /** Check GLB bytes; `problems` when they fail (no GLB to write). */
@@ -37,22 +50,24 @@ export async function checkGlb(
 ): Promise<GlbCheck | GlbProblems> {
 	let loaded = await loadGlb(bytes);
 	if ('error' in loaded) return { problems: [loaded.error] };
-	const inspect = { maxTriangles: opts.maxTriangles, specHeight: opts.specHeight };
-	let report = inspectGlb(loaded.THREE, loaded.gltf, inspect);
+	let report = inspectGlb(loaded.THREE, loaded.gltf, inspectOptions(bytes, opts));
 	if (report.problems.length) {
 		disposeTree(loaded.gltf.scene);
 		return { problems: report.problems };
 	}
 	let normalisedFrom: Bounds | undefined;
-	if (opts.height !== undefined || opts.ground) {
-		const n = await normaliseGlb(loaded.THREE, loaded.gltf, opts);
+	let named: Named | undefined;
+	const resize = opts.height !== undefined || opts.ground;
+	if (resize || opts.name) {
+		const n = normaliseGlb(loaded.THREE, loaded.gltf, bytes, opts);
 		disposeTree(loaded.gltf.scene);
 		if ('error' in n) return { problems: [n.error] };
 		bytes = n.bytes;
-		normalisedFrom = n.before;
+		if (resize) normalisedFrom = n.before;
+		if (opts.name) named = n.named;
 		loaded = await loadGlb(bytes);
 		if ('error' in loaded) return { problems: [loaded.error] };
-		report = inspectGlb(loaded.THREE, loaded.gltf, inspect);
+		report = inspectGlb(loaded.THREE, loaded.gltf, inspectOptions(bytes, opts));
 	}
 	const shown = describeObject(loaded.THREE, loaded.gltf, report, opts, normalisedFrom);
 	if ('problems' in shown) return shown;
@@ -62,5 +77,5 @@ export async function checkGlb(
 		: shown.text;
 	// A file the validator faults is no clean pass: no brief.
 	const brief = invalid.length ? undefined : shown.brief;
-	return { bytes, report, normalisedFrom, ...shown, text, brief, invalid };
+	return { bytes, report, normalisedFrom, named, ...shown, text, brief, invalid };
 }

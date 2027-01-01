@@ -7,7 +7,7 @@ import type { ClipFlags } from '../glb/motion.ts';
 import { LIGHTINGS, type Lighting } from '../glb/lighting.ts';
 import { defaultGlbPath, MODEL_FILE as MODEL, MODULE_FILE as MODULE } from './output.ts';
 
-export const CHECK_3D_DESCRIPTION = `Build a 3D model from a Three.js module you write, inspect a native Three.js module directly without writing a .glb (glb: false), or check a .glb made another way (Blender). Returns size, parts and problems, and a render sheet (front, right, back, left, top, three-quarter, over a floor grid whose spacing is labelled). View names are where the camera stands as you face the model's front: "right" looks from +x and so shows the model's own left side.
+export const CHECK_3D_DESCRIPTION = `Build a 3D model from a Three.js module you write, inspect a native Three.js module directly without writing a .glb (glb: false), or check a .glb made another way (Blender, an image-to-3D model). Returns size, parts and problems, and a render sheet (front, right, back, left, top, three-quarter, over a floor grid whose spacing is labelled). View names are where the camera stands as you face the model's front: "right" looks from +x and so shows the model's own left side.
 A module may either export \`default function build(THREE, kit)\` (no imports needed) or be a normal ES module using \`import * as THREE from 'three'\`, bundled three addons (RoundedBoxGeometry, ConvexGeometry, ParametricGeometry, BufferGeometryUtils), and relative project imports (\`./...\`). It returns an Object3D, \`{ object, animations }\`, or \`{ scene, animations }\` (or exports an Object3D directly); pass \`export\` for a named export other than \`default\` or \`build\`:
 \`\`\`js
 export default function build(THREE, kit) {
@@ -40,7 +40,7 @@ export const CHECK_3D_PARAMETERS = {
 		out: {
 			type: 'string',
 			description:
-				'Where to write the GLB. A module defaults to its own name with .glb; a .glb needs out to be normalised.'
+				'Where to write the GLB. A module defaults to its own name with .glb; a .glb needs out to be changed with height, ground or name.'
 		},
 		glb: {
 			type: 'boolean',
@@ -59,6 +59,11 @@ export const CHECK_3D_PARAMETERS = {
 		ground: {
 			type: 'boolean',
 			description: 'Put the feet on y = 0, centred on x and z.'
+		},
+		name: {
+			type: 'string',
+			description:
+				'Name the meshes and materials that have no name, as image-to-3D models leave them: "Goblin" gives Goblin and Goblin_mat, numbered when there are several. Names already there stay.'
 		},
 		max_triangles: {
 			type: 'number',
@@ -131,7 +136,7 @@ function outPath(
 	if (out !== undefined && out === path) return 'out must not be the file you are checking.';
 	if (MODULE.test(path)) return { out: out ?? defaultGlbPath(path) };
 	if (normalise && out === undefined) {
-		return 'Pass out: normalising a .glb writes a copy there and leaves the original alone.';
+		return 'Pass out: height, ground and name write a changed copy of a .glb there and leave the original alone.';
 	}
 	return { out };
 }
@@ -159,6 +164,16 @@ function showProblem(clip: unknown, view: unknown, spec: unknown): string | null
 	}
 	if (view !== undefined && clip !== undefined) return 'Pass view or clip, not both.';
 	return null;
+}
+
+/** The name to give unnamed parts: three.js drops [ ] . : and / from node names. */
+function partName(raw: unknown): string | undefined | { problem: string } {
+	if (raw === undefined) return undefined;
+	const name = typeof raw === 'string' ? raw.trim() : '';
+	if (!name || name.length > 64 || /[[\].:/\p{Cc}]/u.test(name)) {
+		return { problem: 'name must be a name of up to 64 characters, without [ ] . : or /.' };
+	}
+	return name;
 }
 
 function clipFlagsArg(raw: unknown): Record<string, ClipFlags> | undefined | string {
@@ -192,6 +207,9 @@ function nativeArgs(
 	if (native && (args.height !== undefined || args.ground === true)) {
 		return 'height and ground only apply when writing a .glb; with glb: false, scale or ground the object in your module.';
 	}
+	if (native && args.name !== undefined) {
+		return 'name only applies when writing a .glb; with glb: false, name the meshes in your module.';
+	}
 	if (args.export === undefined) return { native };
 	if (!MODULE.test(path)) return 'export works only with a .js or .mjs module.';
 	const exportName = typeof args.export === 'string' ? args.export.trim() : '';
@@ -212,6 +230,8 @@ export function parseCheck3dArgs(args: Record<string, unknown>): ParsedCheck3dAr
 	const { height, ground, max_triangles: max, clip, view, spec_height: spec } = args;
 	const bad = numberProblem(height, max) ?? showProblem(clip, view, spec);
 	if (bad) return bad;
+	const name = partName(args.name);
+	if (typeof name === 'object') return name.problem;
 	const flags = clipFlagsArg(args.clips);
 	if (typeof flags === 'string') return flags;
 	const { lighting } = args;
@@ -220,7 +240,7 @@ export function parseCheck3dArgs(args: Record<string, unknown>): ParsedCheck3dAr
 	}
 	const out = nat.native
 		? { out: undefined }
-		: outPath(args.out, path, height !== undefined || ground === true);
+		: outPath(args.out, path, height !== undefined || ground === true || name !== undefined);
 	if (typeof out === 'string') return out;
 	return {
 		path,
@@ -231,6 +251,7 @@ export function parseCheck3dArgs(args: Record<string, unknown>): ParsedCheck3dAr
 		opts: {
 			height: height as number | undefined,
 			ground: ground === true,
+			name,
 			maxTriangles: max as number | undefined,
 			clip: typeof clip === 'string' ? clip.trim() : undefined,
 			view: typeof view === 'string' ? view.trim() : undefined,
