@@ -20,8 +20,14 @@ interface BufferView {
 export interface GltfNode extends Named {
 	mesh?: number;
 	children?: number[];
+	matrix?: number[];
 	scale?: number[];
+	rotation?: number[];
 	translation?: number[];
+}
+
+interface GltfMesh extends Named {
+	primitives?: { material?: number }[];
 }
 
 /** The parts of a glTF's JSON read or changed here; the rest is kept. */
@@ -29,8 +35,12 @@ export interface GltfJson {
 	scene?: number;
 	scenes?: { nodes?: number[] }[];
 	nodes?: GltfNode[];
-	meshes?: Named[];
+	meshes?: GltfMesh[];
 	materials?: Named[];
+	textures?: unknown[];
+	samplers?: unknown[];
+	accessors?: unknown[];
+	animations?: (Named & { channels: unknown[]; samplers: unknown[] })[];
 	images?: { uri?: string; bufferView?: number; mimeType?: string }[];
 	buffers?: { uri?: string; byteLength: number }[];
 	bufferViews?: BufferView[];
@@ -151,4 +161,80 @@ export function imageBytes(bytes: Uint8Array): { images: number; bytes: number }
 		else if (uri) total += Math.floor((uri.replace(DATA_URI, '').length * 3) / 4);
 	}
 	return { images: json.images?.length ?? 0, bytes: total };
+}
+
+/** A GLB's binary chunk's data; empty when it has none, null when `rest` isn't one. */
+function binOf({ rest }: GltfFile): Uint8Array | null {
+	if (!rest.length) return rest;
+	const view = new DataView(rest.buffer, rest.byteOffset, rest.byteLength);
+	if (rest.length < 8 || view.getUint32(4, true) !== BIN_CHUNK) return null;
+	return rest.subarray(8, 8 + view.getUint32(0, true));
+}
+
+/**
+ * The file with `parts` after its binary data, and where they start; null when
+ * its first buffer isn't the binary chunk.
+ */
+export function appendBytes(
+	file: GltfFile,
+	parts: Uint8Array[]
+): { file: GltfFile; start: number } | null {
+	const bin = binOf(file);
+	const buffers = file.json.buffers ?? [];
+	if (!bin || buffers[0]?.uri !== undefined || (buffers.length > 0 && !bin.length)) return null;
+	const start = bin.length + pad4(bin.length);
+	const out = new Uint8Array(parts.reduce((n, p) => n + p.length, start));
+	out.set(bin);
+	let at = start;
+	for (const p of parts) {
+		out.set(p, at);
+		at += p.length;
+	}
+	if (!out.length) return { file, start };
+	const json = {
+		...file.json,
+		buffers: [{ ...buffers[0], byteLength: out.length }, ...buffers.slice(1)]
+	};
+	return { file: { json, rest: chunk(BIN_CHUNK, out, 0) }, start };
+}
+
+/**
+ * The model's nodes, shapes and skeleton without its materials and images, for
+ * an animation module to look at: much less to hand to its frame.
+ */
+export function withoutLooks(bytes: Uint8Array): Uint8Array {
+	const read = readGltf(bytes);
+	if (!read) return bytes;
+	const file = packBuffers(read);
+	const json = structuredClone(file.json);
+	const images = new Set((json.images ?? []).map((i) => i.bufferView));
+	delete json.materials;
+	delete json.textures;
+	delete json.samplers;
+	delete json.images;
+	for (const mesh of json.meshes ?? []) for (const p of mesh.primitives ?? []) delete p.material;
+	const bin = binOf(file);
+	const views = json.bufferViews ?? [];
+	const plain = json.buffers?.length === 1 && views.every((v) => !v.extensions);
+	if (!bin?.length || !plain) return writeGlbBytes({ json, rest: file.rest });
+	const kept: Uint8Array[] = [];
+	let length = 0;
+	views.forEach((v, i) => {
+		const from = v.byteOffset ?? 0;
+		const size = images.has(i) ? 0 : v.byteLength;
+		const data = new Uint8Array(size + pad4(size));
+		data.set(bin.subarray(from, from + size));
+		kept.push(data);
+		v.byteOffset = length;
+		v.byteLength = size;
+		length += data.length;
+	});
+	const out = new Uint8Array(length);
+	let at = 0;
+	for (const k of kept) {
+		out.set(k, at);
+		at += k.length;
+	}
+	json.buffers = [{ byteLength: length }];
+	return writeGlbBytes({ json, rest: chunk(BIN_CHUNK, out, 0) });
 }

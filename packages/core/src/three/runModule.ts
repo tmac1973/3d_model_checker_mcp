@@ -21,6 +21,8 @@ export interface ModuleRunResult {
 	glb: Uint8Array | null;
 	/** Present when `inspect` was passed: the direct native Three.js check result. */
 	checked?: ObjectCheck | GlbProblems;
+	/** With `model`: the clips the animation module made, as `AnimationClip.toJSON` writes them. */
+	clips?: unknown[];
 	errors: ModuleError[];
 	/** Animation tracks naming a node the object doesn't have; the exporter drops them. */
 	missingTracks: string[];
@@ -44,6 +46,8 @@ export interface ModulePageExtra {
 	exportName?: string;
 	/** When set, inspect and render the live Object3D directly instead of exporting GLB. */
 	inspect?: ObjectCheckOptions;
+	/** A GLB, as base64, to run the animation module on in place of a build module's object. */
+	model?: string;
 }
 
 export interface ModuleRunOptions extends ModulePageExtra {
@@ -149,9 +153,32 @@ const RUNNER = `(function () {
 		if (names.length > 1) throw own('The module has no default or build export. Pass export with one of: ' + names.join(', ') + '.');
 		throw own('The module has no default export function build(THREE, kit).');
 	};
+	var animateModel = async function (anim) {
+		if (typeof kit.loadModel !== 'function') throw own('The 3D kit cannot load a model. Rebuild the core package (dist/three-kit.js).');
+		var raw = atob(window.__hxModel);
+		var bytes = new Uint8Array(raw.length);
+		for (var i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+		var model;
+		try { model = await kit.loadModel(bytes.buffer); }
+		catch (e) { throw own('The GLB did not load: ' + (e && e.message ? e.message : String(e))); }
+		var clips = await animate(anim, model.scene);
+		clips.forEach(function (c) {
+			if (model.animations.some(function (b) { return b.name === c.name; })) throw own('Clip "' + c.name + '" is in the model already: give it another name.', 'anim');
+			var f = clipFault(c);
+			if (f) throw own(f, 'anim');
+		});
+		sendMissing(model.scene, clips);
+		send({ t: 'hx-clips', clips: clips.map(function (c) { return kit.THREE.AnimationClip.toJSON(c); }) });
+	};
+	var sendMissing = function (object, animations) {
+		var PB = kit.THREE.PropertyBinding; var missing = [];
+		animations.forEach(function (clip) { (clip.tracks || []).forEach(function (t) { if (!PB.findNode(object, PB.parseTrackName(t.name).nodeName) && missing.indexOf(t.name) < 0) missing.push(t.name); }); });
+		if (missing.length) send({ t: 'hx-missing', tracks: missing });
+	};
 	window.__hxRun = async function (mod, anim) {
 		started = true;
 		try {
+			if (!mod) { await animateModel(anim); return; }
 			var target = pickTarget(mod);
 			var out = typeof target === 'function' ? await target(kit.THREE, kit.kit) : target;
 			var object = out && out.isObject3D ? out : out && (out.object || out.scene);
@@ -166,9 +193,7 @@ const RUNNER = `(function () {
 			}
 			/* A track whose values don't match its times crashes the exporter with a bare 'Invalid array length': name it first. */
 			animations.forEach(function (clip) { var f = clipFault(clip); if (f) throw own(f, extra && extra.indexOf(clip) >= 0 ? 'anim' : 'build'); });
-			var PB = kit.THREE.PropertyBinding; var missing = [];
-			animations.forEach(function (clip) { (clip.tracks || []).forEach(function (t) { if (!PB.findNode(object, PB.parseTrackName(t.name).nodeName) && missing.indexOf(t.name) < 0) missing.push(t.name); }); });
-			if (missing.length) send({ t: 'hx-missing', tracks: missing });
+			sendMissing(object, animations);
 			if (window.__hxInspect) {
 				if (typeof kit.inspectObject !== 'function') throw own('The 3D kit does not support native Three.js inspection. Rebuild the core package (dist/three-kit.js).');
 				var checked = kit.inspectObject(object, animations, window.__hxInspect);
@@ -236,7 +261,9 @@ const RUNNER = `(function () {
 		installImportMap();
 		var s = document.createElement('script');
 		s.type = 'module';
-		s.src = blob(animUrl
+		s.src = blob(window.__hxModel
+			? 'import * as anim from "' + animUrl + '"; window.__hxRun(null, anim);'
+			: animUrl
 			? 'import * as mod from "' + srcUrl + '"; import * as anim from "' + animUrl + '"; window.__hxRun(mod, anim);'
 			: 'import * as mod from "' + srcUrl + '"; window.__hxRun(mod);');
 		var after = function () { if (!started) end(); };
@@ -296,6 +323,7 @@ export function modulePage(
 		`<script>window.__hxModules = ${scriptJson(extra.modules ?? {})};</script>`,
 		`<script>window.__hxEntryKey = ${scriptJson(extra.entryKey ?? null)};</script>`,
 		`<script>window.__hxExport = ${scriptJson(extra.exportName ?? null)};</script>`,
+		`<script>window.__hxModel = ${scriptJson(extra.model ?? null)};</script>`,
 		`<script>window.__hxInspect = ${scriptJson(extra.inspect ?? null)};</script>`,
 		`<script>${RUNNER}</script>`,
 		'</head><body></body></html>'
@@ -325,6 +353,9 @@ function handleFrameMessage(
 	} else if (data.t === 'hx-checked' && data.result && typeof data.result === 'object') {
 		result.checked = data.result as ObjectCheck | GlbProblems;
 		settle(ctl);
+	} else if (data.t === 'hx-clips' && Array.isArray(data.clips)) {
+		result.clips = data.clips;
+		settle(ctl);
 	} else if (data.t === 'hx-glb' && data.bytes instanceof ArrayBuffer) {
 		result.glb = new Uint8Array(data.bytes);
 		settle(ctl);
@@ -348,7 +379,8 @@ export async function runBuildModule(
 		modules,
 		entryKey,
 		exportName,
-		inspect
+		inspect,
+		model
 	} = opts;
 	const result: ModuleRunResult = { glb: null, errors: [], missingTracks: [], clamped: null };
 	const settle = (ctl: FrameControl) => {
@@ -359,7 +391,8 @@ export async function runBuildModule(
 		modules,
 		entryKey,
 		exportName,
-		inspect
+		inspect,
+		model
 	});
 	await runFrame(html, {
 		signal,
@@ -367,9 +400,9 @@ export async function runBuildModule(
 		onTimeout: (ctl) => {
 			result.errors.push({
 				kind: 'timeout',
-				message: `Timed out after ${Math.round(timeoutMs / 1000)} s waiting for build() to return.`,
+				message: `Timed out after ${Math.round(timeoutMs / 1000)} s waiting for ${model ? 'animate()' : 'build()'} to return.`,
 				line: null,
-				file: 'build'
+				file: model ? 'anim' : 'build'
 			});
 			ctl.done();
 		},

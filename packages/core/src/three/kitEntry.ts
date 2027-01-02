@@ -7,6 +7,7 @@
  */
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
 import { ParametricGeometry } from 'three/examples/jsm/geometries/ParametricGeometry.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -50,6 +51,11 @@ export const kit = {
 	THREE,
 	GLTFExporter,
 	kit,
+	/** A GLB to animate, from its bytes: the page has no network to load one from. */
+	loadModel: async (bytes: ArrayBuffer) => {
+		const { scene, animations } = await new GLTFLoader().parseAsync(bytes, '');
+		return { scene, animations };
+	},
 	inspectObject: (
 		object: THREE.Object3D,
 		animations: THREE.AnimationClip[],

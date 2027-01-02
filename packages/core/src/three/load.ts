@@ -6,6 +6,7 @@
  * write about a run, so their text matches.
  */
 import type { GlbProblems, ObjectCheck, ObjectCheckOptions } from '../glb/inspectObject.ts';
+import { withoutLooks } from '../glb/gltfJson.ts';
 import { resolveShellPath } from '../utils/shellPath.ts';
 import type { FrameRunner } from './frame.ts';
 import { resolveModuleGraph } from './modules.ts';
@@ -27,6 +28,9 @@ export const closeUpNote = (label: string) =>
 	`The close-up of ${label} is attached (the same six views, framed on it and what is near it): check its detail before you finish.`;
 export const MOTION_NOTE =
 	"The motion sheet is attached (right and front frames, then all frames overlaid with trails of the parts that move most). 'No problems found' only means nothing is physically wrong: check the key pose reads at a glance from the side and the front, fix what you see, and call check_3d again before you finish.";
+
+export const BEND_NOTE =
+	'The bend test sheet is attached (the rig in each pose, overstretched edges in red): look for skin that pulls toward the wrong part, limbs that fold in the wrong place, and clothes or held items that tear. Another seed of the rigging model, or arms and legs further from the body in the model, often cures it.';
 
 /** The modules to run, relative to `cwd`. */
 export interface ModulePaths {
@@ -173,6 +177,34 @@ export async function loadModuleRun(
 		errors: run.errors,
 		clamped: run.clamped
 	};
+}
+
+/** An animation module's clips for the model `glb`, or why there are none. */
+export type AnimLoad =
+	{ clips: unknown[]; missing: string[]; errors: ModuleError[] } | { refused: string };
+
+/** Run the animation module at `anim` on a GLB in place of a build module's object. */
+export async function loadAnimRun(
+	glb: Uint8Array,
+	anim: string,
+	io: LoadIo,
+	signal?: AbortSignal
+): Promise<AnimLoad> {
+	const got = await readFile(anim, io);
+	if ('refused' in got) return got;
+	const graph = await resolveModuleGraph(anim, text(got.bytes), io);
+	if ('refused' in graph) return graph;
+	const tex = await readTextures(graph.allSources, anim, io);
+	if ('refused' in tex) return tex;
+	const run = await runBuildModule('', {
+		runFrame: io.runFrame,
+		signal,
+		anim: graph.source,
+		textures: tex.textures,
+		modules: graph.modules,
+		model: bytesToBase64(withoutLooks(glb))
+	});
+	return { clips: run.clips ?? [], missing: run.missingTracks, errors: run.errors };
 }
 
 /** The failure lines for a module run's errors; those from anim or imported files name them. */

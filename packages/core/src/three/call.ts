@@ -4,8 +4,10 @@
  * and any other host supply the files, the sandboxed frame and the way the
  * model sees the sheet (`Check3dHost`). No model, no network, no Tauri.
  */
+import { addClips } from '../glb/addClips.ts';
 import { inlineGltf } from './gltfFiles.ts';
 import { checkGlb, type GlbCheck, type GlbProblems } from '../glb/check.ts';
+import type { BendReport } from '../glb/bend.ts';
 import type { ViewPart } from '../glb/inspectObject.ts';
 import { diffLine, parseSnapshot, snapshotOf } from '../glb/checkDiff.ts';
 import type { ClipFlags } from '../glb/motion.ts';
@@ -20,10 +22,12 @@ import type { FrameRunner } from './frame.ts';
 import type { ClampedColours } from './runModule.ts';
 import { MODEL_FILE as MODEL, MODULE_FILE as MODULE } from './output.ts';
 import {
+	BEND_NOTE,
 	clampedLine,
 	closeUpNote,
 	errorLines,
 	failed,
+	loadAnimRun,
 	loadModuleRun,
 	missingLine,
 	MOTION_NOTE,
@@ -116,6 +120,8 @@ export type Check3dReply =
 			report?: GlbReport;
 			/** The part a close-up (`view`) shows, measured on its own. */
 			view?: ViewPart;
+			/** How the rig took the bend test, when `bend` asked for it. */
+			bend?: BendReport;
 	  };
 
 interface Source {
@@ -137,6 +143,7 @@ async function source(a: ParsedCheck3dArgs, host: Check3dHost): Promise<Source |
 			? await inlineGltf(got.bytes, a.path, io)
 			: { bytes: new Uint8Array(got.bytes) };
 		if ('refused' in whole) return { error: whole.refused };
+		if (a.anim !== undefined) return animated(whole.bytes, a.path, a.anim, io, host);
 		return { glb: whole.bytes, missing: [], clamped: null, animBeside: null };
 	}
 	host.onProgress?.('Building');
@@ -154,6 +161,41 @@ async function source(a: ParsedCheck3dArgs, host: Check3dHost): Promise<Source |
 	}
 	const animBeside = a.anim === undefined ? await animModuleBeside(a.path, io) : null;
 	return { glb: run.glb, missing: run.missing, clamped: run.clamped, animBeside };
+}
+
+/** The model file `glb` with the clips the module `anim` makes for it. */
+async function animated(
+	glb: Uint8Array,
+	path: string,
+	anim: string,
+	io: LoadIo,
+	host: Check3dHost
+): Promise<Source | Check3dReply> {
+	host.onProgress?.('Animating');
+	const run = await loadAnimRun(glb, anim, io, host.signal);
+	if ('refused' in run) return { error: run.refused };
+	const fail = (problems: string[], fix: string): Check3dReply => ({
+		text: failed(problems, fix),
+		ok: false,
+		problems
+	});
+	if (run.errors.length) {
+		const text = runFailure(run.errors, { build: path, anim });
+		return { text, ok: false, problems: errorLines(run.errors, anim) };
+	}
+	if (!run.clips.length) return fail([`- ${anim}: animate() returned no clips.`], anim);
+	const added = await addClips(glb, run.clips);
+	if ('error' in added) return fail([`- ${added.error}`], path);
+	// A track with no node is named already; the rest are kinds a file can't hold.
+	const unheld = added.dropped.filter((t) => !run.missing.includes(t));
+	if (unheld.length) {
+		const names = unheld.slice(0, 12).join(', ');
+		return fail(
+			[`- ${anim}: only position, quaternion and scale tracks can go into a .glb, not ${names}.`],
+			anim
+		);
+	}
+	return { glb: added.bytes, missing: run.missing, clamped: null, animBeside: null };
 }
 
 /**
@@ -183,6 +225,7 @@ async function runNative3d(
 			maxTriangles: a.opts.maxTriangles,
 			clip: a.opts.clip,
 			view: a.opts.view,
+			bend: a.opts.bend,
 			specHeight: a.opts.specHeight,
 			clips: a.opts.clips,
 			lighting: a.opts.lighting
@@ -223,7 +266,8 @@ async function runNative3d(
 		problems,
 		png: checked.png ?? undefined,
 		report: checked.report,
-		view: checked.view
+		view: checked.view,
+		...(checked.bend ? { bend: checked.bend } : {})
 	};
 }
 
@@ -260,7 +304,8 @@ function glbReply(
 		problems,
 		png: checked.png ?? undefined,
 		report: checked.report,
-		view: checked.view
+		view: checked.view,
+		...(checked.bend ? { bend: checked.bend } : {})
 	};
 }
 
@@ -284,7 +329,7 @@ export async function runCheck3d(
 		return { text: checkFailed(checked, a.path), ok: false, problems };
 	}
 
-	const changed = checked.normalisedFrom || a.opts.name;
+	const changed = checked.normalisedFrom || a.opts.name || a.anim !== undefined;
 	const target = MODULE.test(a.path) || changed ? a.out : undefined;
 	const wrote = await writeGlb(a.path, target, checked.bytes, host);
 	if ('error' in wrote) return wrote;
@@ -358,7 +403,8 @@ function animBesideLine(beside: string | null, report: GlbReport): string[] {
 }
 
 /** What the attached sheet is: the motion sheet, a close-up, or the render sheet. */
-function sheetNote(checked: { clip?: string; closeUp?: string }): string {
+function sheetNote(checked: { clip?: string; closeUp?: string; bend?: BendReport }): string {
+	if (checked.bend) return BEND_NOTE;
 	if (checked.clip) return MOTION_NOTE;
 	return checked.closeUp ? closeUpNote(checked.closeUp) : SHEET_NOTE;
 }

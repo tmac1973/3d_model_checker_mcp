@@ -5,7 +5,7 @@
  * the text and the sheet, and the tool lists `OUTPUT_SCHEMA` so a client
  * knows its shape.
  */
-import type { Check3dReply, ViewPart } from '3d_model_checker_core';
+import type { BendReport, Check3dReply, ViewPart } from '3d_model_checker_core';
 
 /** At most this many parts are listed, heaviest first. */
 export const MAX_PARTS = 200;
@@ -87,6 +87,33 @@ export const OUTPUT_SCHEMA = {
 					}
 				}
 			}
+		},
+		bend: {
+			type: 'object',
+			description: 'How the rig took the bend test (bend: true).',
+			properties: {
+				skeleton: { type: 'string', enum: ['humanoid', 'other'] },
+				bones: { type: 'number' },
+				warnings: strings,
+				poses: {
+					type: 'array',
+					items: {
+						type: 'object',
+						properties: {
+							name: { type: 'string' },
+							stretched: {
+								type: 'number',
+								description: 'Edges pulled far past their length at rest.'
+							},
+							worst: {
+								type: ['object', 'null'],
+								description: 'The edge that grew most, in metres, and the bones its ends follow.',
+								properties: { from: { type: 'number' }, to: { type: 'number' }, bones: strings }
+							}
+						}
+					}
+				}
+			}
 		}
 	},
 	required: ['ok', 'problems']
@@ -100,6 +127,21 @@ const viewOf = (v: ViewPart) => ({
 	triangles: v.triangles
 });
 
+const bendOf = (b: BendReport) => ({
+	skeleton: b.skeleton,
+	bones: b.bones,
+	warnings: b.warnings,
+	poses: b.poses.map((p) => ({
+		name: p.name,
+		stretched: p.stretched,
+		worst: p.worst && {
+			from: round(p.worst.from),
+			to: round(p.worst.to),
+			bones: p.worst.bones
+		}
+	}))
+});
+
 /** The reply as data; null for an error, which has only its message. */
 export function structuredOf(reply: Check3dReply): Record<string, unknown> | null {
 	if ('error' in reply) return null;
@@ -107,9 +149,11 @@ export function structuredOf(reply: Check3dReply): Record<string, unknown> | nul
 	const r = reply.report;
 	if (!r) return { ok: reply.ok, problems };
 	const parts = [...r.parts].sort((a, b) => b.triangles - a.triangles).slice(0, MAX_PARTS);
+	const bend = reply.bend;
 	return {
 		ok: reply.ok,
 		problems,
+		...(bend ? { bend: bendOf(bend) } : {}),
 		model: {
 			size: r.bounds.size.map(round),
 			height: round(r.height),

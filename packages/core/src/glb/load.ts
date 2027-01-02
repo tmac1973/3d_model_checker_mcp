@@ -12,6 +12,8 @@ export type Three = typeof import('three');
 export interface LoadedGlb {
 	scene: Object3D;
 	animations: AnimationClip[];
+	/** The file's node index for an object in the scene, when it came from a file. */
+	nodeOf?: (object: Object3D) => number | undefined;
 }
 
 /** The bundled `three`, loaded on first use. */
@@ -28,7 +30,8 @@ export async function loadGlb(
 	const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 	try {
 		const gltf = await new GLTFLoader().parseAsync(buffer as ArrayBuffer, '');
-		return { gltf: { scene: gltf.scene, animations: gltf.animations }, THREE };
+		const nodeOf = (o: Object3D) => gltf.parser.associations.get(o)?.nodes;
+		return { gltf: { scene: gltf.scene, animations: gltf.animations, nodeOf }, THREE };
 	} catch (e) {
 		return { error: `The GLB did not load: ${errMessage(e)}` };
 	}

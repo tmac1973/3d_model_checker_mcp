@@ -4,12 +4,15 @@
  * Three.js mode inside the sandboxed kit (`helpers/three/kitEntry.ts`).
  */
 import type { AnimationClip } from 'three';
+import { bendLines, type BendReport } from './bend.ts';
+import { renderBendSheet } from './bendSheet.ts';
 import { formatBrief, formatReport } from './format.ts';
 import { hasOwnLight, type Lighting } from './lighting.ts';
 import { disposeTree, type LoadedGlb, type Three } from './load.ts';
 import { inspectMotion, type MotionOptions } from './motion.ts';
 import { clipNotes, clipProblems, formatClip, formatClipLines } from './motionFormat.ts';
 import { renderMotionSheet } from './motionSheet.ts';
+import { rigOf } from './rig.ts';
 import { inspectGlb, type Bounds, type GlbReport } from './report.ts';
 import { closeUpBounds, renderSheet, type CloseUp } from './sheet.ts';
 
@@ -19,6 +22,8 @@ export interface ObjectCheckOptions extends MotionOptions {
 	clip?: string;
 	/** A part (a node's name, or "head") to show close up in place of the whole. */
 	view?: string;
+	/** Bend the rig through test poses: their sheet replaces the still sheet. */
+	bend?: boolean;
 	/** The height it should be (m): the report warns when it is off by over 10%. */
 	specHeight?: number;
 	/** Native Three.js object (not a GLB): allow non-mesh renderables, skip engine-only warnings. */
@@ -40,6 +45,8 @@ export interface ObjectCheck {
 	png: string | null;
 	/** The clip the sheet shows moving, when one was asked for. */
 	clip?: string;
+	/** How the rig took the bend test, when it was asked for: the sheet shows its poses. */
+	bend?: BendReport;
 	/** What the sheet shows close up, when a view was asked for. */
 	closeUp?: string;
 	/** That part's own size and triangles, when a view was asked for. */
@@ -75,7 +82,7 @@ export function viewLine(v: ViewPart): string {
  */
 export interface GlbProblems {
 	problems: string[];
-	argument?: 'clip' | 'view' | 'lighting';
+	argument?: 'clip' | 'view' | 'lighting' | 'bend';
 }
 
 /** The clip to show moving, or the part to show close up; or why there is no such thing. */
@@ -83,7 +90,7 @@ function whatToShow(
 	THREE: Three,
 	gltf: LoadedGlb,
 	report: GlbReport,
-	opts: Pick<ObjectCheckOptions, 'clip' | 'view' | 'native' | 'lighting'>
+	opts: Pick<ObjectCheckOptions, 'clip' | 'view' | 'native' | 'lighting' | 'bend'>
 ):
 	| {
 			anim: AnimationClip | undefined;
@@ -100,6 +107,13 @@ function whatToShow(
 			argument: 'lighting'
 		};
 	}
+	if (opts.bend && rigOf(gltf.scene, new Set()).rig !== 'skinned') {
+		const what = native ? 'The object' : 'The GLB';
+		return {
+			problems: [`bend needs a model skinned to bones. ${what} has no skinned mesh: rig it first.`],
+			argument: 'bend'
+		};
+	}
 	const anim = clip ? gltf.animations.find((a) => a.name === clip) : undefined;
 	if (clip && !anim) {
 		const names = gltf.animations.map((a) => a.name);
@@ -110,6 +124,14 @@ function whatToShow(
 	const close = view && !anim ? closeUpBounds(THREE, gltf.scene, view, report.bounds) : null;
 	if (close && 'error' in close) return { problems: [close.error], argument: 'view' };
 	return { anim, close };
+}
+
+/** The line offering the bend test, for a rig that no clip moves yet. */
+function unbentLine(gltf: LoadedGlb): string[] {
+	if (gltf.animations.length) return [];
+	const { rig, bones } = rigOf(gltf.scene, new Set());
+	if (rig !== 'skinned') return [];
+	return [`Rigged with ${bones} bones and no clips: pass bend: true to see how it bends.`];
 }
 
 /**
@@ -124,7 +146,10 @@ export function describeObject(
 	opts: ObjectCheckOptions,
 	normalisedFrom?: Bounds
 ):
-	| Pick<ObjectCheck, 'text' | 'brief' | 'png' | 'clip' | 'closeUp' | 'view' | 'clipProblems'>
+	| Pick<
+			ObjectCheck,
+			'text' | 'brief' | 'png' | 'clip' | 'bend' | 'closeUp' | 'view' | 'clipProblems'
+	  >
 	| GlbProblems {
 	const asked = whatToShow(THREE, gltf, report, opts);
 	if ('problems' in asked) {
@@ -134,10 +159,13 @@ export function describeObject(
 	const { anim, close } = asked;
 	const clips = inspectMotion(THREE, gltf, { clips: opts.clips });
 	const motion = anim && clips.find((c) => c.name === anim.name);
-	const png =
+	const bent = opts.bend ? renderBendSheet(THREE, gltf.scene, opts.lighting) : null;
+	const sheet = () =>
 		anim && motion
 			? renderMotionSheet(THREE, gltf.scene, anim, motion.fastest, opts.lighting)
 			: renderSheet(THREE, gltf.scene, close?.bounds ?? report.bounds, !!close, opts.lighting);
+	const png = bent ? bent.png : sheet();
+	const rigLines = bent ? bendLines(bent.report) : unbentLine(gltf);
 	disposeTree(gltf.scene);
 	const clipDetail = motion ? formatClip(motion, png !== null) : undefined;
 	const formatted = formatReport(report, {
@@ -150,7 +178,9 @@ export function describeObject(
 		? { name: close.label, bounds: close.bounds, triangles: close.triangles }
 		: undefined;
 	const withNote = (t: string) =>
-		[...(view ? [viewLine(view)] : []), t, ...(close?.note ? [close.note] : [])].join('\n');
+		[...(view ? [viewLine(view)] : []), t, ...rigLines, ...(close?.note ? [close.note] : [])].join(
+			'\n'
+		);
 	const problems = clips.flatMap((c) => clipProblems(c).map((p) => `Clip "${c.name}": ${p}.`));
 	const notes = clips.flatMap((c) => clipNotes(c).map((n) => `- ${c.name}: ${n}.`));
 	const brief = problems.length
@@ -161,6 +191,7 @@ export function describeObject(
 		brief,
 		png,
 		clip: anim?.name,
+		...(bent ? { bend: bent.report } : {}),
 		closeUp: close?.label,
 		view,
 		clipProblems: problems
