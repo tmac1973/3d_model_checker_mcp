@@ -20,7 +20,8 @@ import {
 } from './motionPose.ts';
 import { contactTracker, jointTracker, PLANTED, slideTracker } from './motionParts.ts';
 import { trackChecks, type TrackChecks } from './motionTracks.ts';
-import { rigOf, trackNodes, type Rig } from './rig.ts';
+import { bonesOf, rigOf, trackNodes, type Rig } from './rig.ts';
+import { humanoidOf } from './bend.ts';
 import { weldFor } from './report.ts';
 import { AIRBORNE_CLIP, LOOPING_CLIP } from './clipNames.ts';
 
@@ -78,7 +79,7 @@ export interface ClipMotion extends TrackChecks, Rig {
 	/** How far the model's centre wanders across the floor (m). */
 	drift: number;
 	/**
-	 * How far the body (its lower-median part) travels across the floor (m): from
+	 * How far the body (its hips, or its lower-median part) travels across the floor (m): from
 	 * its first pose to its last, or for a walk the furthest it gets, whichever
 	 * is reported; its direction (x, z); and the position track that carries
 	 * most of it ('' for none).
@@ -217,8 +218,23 @@ function endsOff(first: Map<string, Vec>, last: Map<string, Vec>, ref: Map<strin
 	return { start: start.off, startPart: start.part, end: end.off, endPart: end.part };
 }
 
+/**
+ * The part a human-like skeleton's hips move, or null. Such a rig can have more
+ * finger bones than all others, so its median part is a finger on a swinging arm.
+ */
+function hipsPart(root: Object3D, parts: Part[]): string | null {
+	const hips = humanoidOf(bonesOf(root) ?? [])?.limbs.left.upperLeg?.parent;
+	return parts.find((p) => p.name === hips?.name)?.name ?? null;
+}
+
 /** Where each part's centre goes: the seam, the key pose's reach, and the parts to trail. */
-function pathTracker(THREE: Three, parts: Part[], stride: number, rest: Map<string, Vec>) {
+function pathTracker(
+	THREE: Three,
+	parts: Part[],
+	stride: number,
+	rest: Map<string, Vec>,
+	bodyPart: string | null
+) {
 	const times: number[] = [];
 	const travel = new Map<string, number>();
 	const first = new Map<string, InstanceType<Three['Vector3']>>();
@@ -226,12 +242,14 @@ function pathTracker(THREE: Three, parts: Part[], stride: number, rest: Map<stri
 	let reach = 0;
 	let reachPart = '';
 	let reachAt = 0;
-	// The body's move across the floor: the lower-median part's, so a raised arm isn't the body moving.
+	// The body's move across the floor: the hips' when the rig has them, else the
+	// lower-median part's, so a raised arm isn't the body moving.
 	let body: [number, number] = [0, 0];
 	let bodyMost: [number, number] = [0, 0];
 	return {
 		frame(t: number) {
 			const moves: [number, number][] = [];
+			let hips: [number, number] | null = null;
 			times.push(t);
 			for (const part of parts) {
 				const p = partCentre(THREE, part, stride);
@@ -242,11 +260,13 @@ function pathTracker(THREE: Three, parts: Part[], stride: number, rest: Map<stri
 				const start = first.get(part.name)!;
 				const away = start.distanceTo(p);
 				if (away > reach) [reach, reachPart, reachAt] = [away, part.name, t];
-				moves.push([p.x - start.x, p.z - start.z]);
+				const move: [number, number] = [p.x - start.x, p.z - start.z];
+				moves.push(move);
+				if (part.name === bodyPart) hips = move;
 			}
 			if (!moves.length) return;
 			moves.sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
-			body = moves[(moves.length - 1) >> 1];
+			body = hips ?? moves[(moves.length - 1) >> 1];
 			if (Math.hypot(...body) > Math.hypot(...bodyMost)) bodyMost = body;
 		},
 		/** Each part's mean speed through the clip (m/s), in `parts` order. */
@@ -429,6 +449,7 @@ export function inspectMotion(
 	const rig = rigOf(root, trackNodes(THREE, gltf.animations));
 	const size = rest.getSize(new THREE.Vector3());
 	const weld = weldFor(Math.max(size.x, size.y, size.z));
+	const body = hipsPart(root, parts);
 	const restCentres = new Map(parts.map((p) => [p.name, partCentre(THREE, p, stride)]));
 	const flags = (clip: AnimationClip) => clipFlags(clip.name, opts.clips?.[clip.name]);
 	const idle = idleStart(
@@ -444,7 +465,7 @@ export function inspectMotion(
 		const locomotion = LOCOMOTION_CLIP.test(clip.name);
 		const pose = poser(THREE, root, clip);
 		const ground = floorTracker(THREE, meshes, stride, floor, restCentre);
-		const paths = pathTracker(THREE, parts, stride, restCentres);
+		const paths = pathTracker(THREE, parts, stride, restCentres, body);
 		let hitch: ClipMotion['hitch'];
 		const contacts = contactTracker(THREE, meshes, stride, weld);
 		const slides = slideTracker(THREE, parts, stride, floor, { locomotion, height: size.y });

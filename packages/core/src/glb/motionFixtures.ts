@@ -84,6 +84,58 @@ export function skinnedLeg(): { root: THREE.Group; mesh: THREE.SkinnedMesh } {
 	return { root, mesh };
 }
 
+/** A human-like skeleton with `fingers` bones on the left hand, and a small box of skin on each bone. */
+export function fingeredFigure(fingers: number): { root: THREE.Group } {
+	const layout: [string, string | null, [number, number, number]][] = [
+		['Hips', null, [0, 1, 0]],
+		['Chest', 'Hips', [0, 0.4, 0]],
+		...(['Left', 'Right'] as const).flatMap((s): [string, string, [number, number, number]][] => {
+			const x = s === 'Left' ? 1 : -1;
+			return [
+				[`${s}UpperArm`, 'Chest', [0.2 * x, 0, 0]],
+				[`${s}LowerArm`, `${s}UpperArm`, [0, -0.3, 0]],
+				[`${s}UpperLeg`, 'Hips', [0.1 * x, -0.1, 0]],
+				[`${s}LowerLeg`, `${s}UpperLeg`, [0, -0.4, 0]]
+			];
+		}),
+		...Array.from({ length: fingers }, (_, i): [string, string, [number, number, number]] => [
+			`bone_${i}`,
+			'LeftLowerArm',
+			[0.01 * i, -0.3, 0]
+		])
+	];
+	const bones = new Map(layout.map(([name]) => [name, new THREE.Bone()]));
+	const root = new THREE.Group();
+	for (const [name, parent, at] of layout) {
+		const bone = bones.get(name)!;
+		bone.name = name;
+		bone.position.set(...at);
+		(parent ? bones.get(parent)! : root).add(bone);
+	}
+	root.updateMatrixWorld(true);
+	const points: number[] = [];
+	const index: number[] = [];
+	const weight: number[] = [];
+	[...bones.values()].forEach((bone, b) => {
+		const c = bone.getWorldPosition(new THREE.Vector3());
+		const skin = new THREE.BoxGeometry(0.02, 0.02, 0.02).toNonIndexed().getAttribute('position');
+		for (let i = 0; i < skin.count; i++) {
+			points.push(c.x + skin.getX(i), c.y + skin.getY(i), c.z + skin.getZ(i));
+			index.push(b, 0, 0, 0);
+			weight.push(1, 0, 0, 0);
+		}
+	});
+	const geometry = new THREE.BufferGeometry();
+	geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+	geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(index, 4));
+	geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weight, 4));
+	const mesh = new THREE.SkinnedMesh(geometry, new THREE.MeshStandardMaterial());
+	mesh.name = 'Figure';
+	root.add(mesh);
+	mesh.bind(new THREE.Skeleton([...bones.values()]));
+	return { root };
+}
+
 export const gltf = (scene: THREE.Object3D, animations: THREE.AnimationClip[]): LoadedGlb => ({
 	scene,
 	animations

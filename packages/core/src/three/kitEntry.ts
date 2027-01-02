@@ -13,6 +13,7 @@ import { ParametricGeometry } from 'three/examples/jsm/geometries/ParametricGeom
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { inspectObject3d, type ObjectCheckOptions } from '../glb/inspectObject.ts';
+import { human } from './human.ts';
 import { checkedMergeGeometries } from './merge.ts';
 import { createNoise, random } from './noise.ts';
 
@@ -44,7 +45,8 @@ export const kit = {
 	ParametricGeometry,
 	createNoise,
 	random,
-	texture
+	texture,
+	human
 };
 
 (globalThis as unknown as { HaruspexThreeKit: unknown }).HaruspexThreeKit = {

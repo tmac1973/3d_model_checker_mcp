@@ -32,6 +32,7 @@ describe.skipIf(!existsSync(BUNDLE))('the three-kit bundle', () => {
 				'ParametricGeometry',
 				'RoundedBoxGeometry',
 				'createNoise',
+				'human',
 				'mergeGeometries',
 				'mergeVertices',
 				'random',
