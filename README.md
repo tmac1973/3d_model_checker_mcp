@@ -117,9 +117,11 @@ A rig can look fine standing still and fall apart as soon as it moves. `bend: tr
 { "path": "goblin_rigged.glb", "bend": true }
 ```
 
-The sheet then shows eight poses instead of the six views: arms raised, arms forward, elbows bent, one leg forward, one knee bent, sitting, bent forward, and twisted with the head turned. Any edge that grows to over 2.5 times its rest length, and by more than 3% of the model's height, is drawn in red, and the report names the bones it lies between. That's usually skin between the arm and the chest, or a coat that follows one leg. These are findings to weigh and never fail the check.
+The sheet then shows eight poses instead of the six views: arms raised, arms forward, elbows bent, one leg forward, one knee bent, sitting, bent forward, and twisted with the head turned. A model that already stands with its arms out, in a T-pose, has them lowered rather than raised. Any edge that grows to over 2.5 times its rest length, and by more than 3% of the model's height, is drawn in red, and the report names the bones it lies between. That's usually skin between the arm and the chest, or a coat that follows one leg. These are findings to weigh and never fail the check.
 
 The limbs are found by bone name, so it knows Mixamo's, Godot's and Blender's usual ones. Any other skeleton has its biggest joints turned 40° one at a time. It also says when left and right are swapped, and when vertices follow no bone.
+
+The report lists the bones by name, as does a plain check of a rigged model that has no clips, so an animation module can be written without digging through the file. Numbered runs are shortened: `bone_10 … bone_21`.
 
 To animate a rigged `.glb`, pass an animation module as `anim`. Its `animate(THREE, object, kit)` gets the loaded model, bones included, and returns clips; `out` writes a copy with them added. Meshes and textures are copied as they are. Bones rarely rest at zero rotation, so build each key from the bone's own `quaternion`. three.js drops `:` from names, which makes Mixamo's `mixamorig:Hips` `mixamorigHips` in a module.
 

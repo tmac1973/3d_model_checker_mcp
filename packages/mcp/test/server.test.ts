@@ -319,8 +319,10 @@ describe('check_3d over MCP', () => {
 	it('bends a rigged .glb, and animates it from a module into a copy', async () => {
 		const made = await call({ path: 'post.js' });
 		expect(made.text).toContain('Rigged with 2 bones and no clips: pass bend: true');
+		expect(made.text).toContain('Bones: Low, High.');
 		const bent = await call({ path: 'post.glb', bend: true });
 		expect(bent.text).toContain('Bend test: a skeleton of 2 bones, in 1 pose.');
+		expect(bent.text).toContain('Bones: Low, High.');
 		expect(bent.images).toHaveLength(1);
 		const nod = await call({ path: 'post.glb', anim: 'nod.js', out: 'nodding.glb' });
 		expect(nod.text).toMatch(/^Wrote nodding\.glb\./);

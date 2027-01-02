@@ -9,6 +9,7 @@ import type { Bone, Object3D, SkinnedMesh } from 'three';
 import type { Three } from './load.ts';
 import { isSkinned, meshesOf, posedBox, strideFor } from './motionPose.ts';
 import type { Vec3 } from './report.ts';
+import { boneNameList } from './rig.ts';
 
 /** An edge is stretched when it is over this many times its rest length… */
 export const STRETCH = 2.5;
@@ -16,6 +17,8 @@ export const STRETCH = 2.5;
 export const STRETCH_GROWTH = 0.03;
 /** How far a joint of a skeleton that isn't human-like is turned. */
 const OTHER_DEGREES = 40;
+/** Arms no lower than 30° below the shoulders at rest count as held out. */
+const ARMS_OUT = -0.5;
 export const MAX_POSES = 8;
 
 type Side = 'left' | 'right';
@@ -39,6 +42,8 @@ export interface BendPose {
 export interface BendReport {
 	skeleton: 'humanoid' | 'other';
 	bones: number;
+	/** Each bone's name, as a module finds it. */
+	boneNames: string[];
 	poses: BendPose[];
 	/** What is wrong with the rig itself, whatever the pose. */
 	warnings: string[];
@@ -185,11 +190,24 @@ function humanPoses(THREE: Three, h: Humanoid, axes: Axes): PoseStep[] {
 		);
 	const spine = (axis: Vec, degrees: number) =>
 		h.spine.forEach((b) => turn(b, axis, degrees / h.spine.length));
+	// A model that stands with its arms out (a T-pose) spends its life with them
+	// down, and raising them says little: test the move that matters.
+	const armsOut = (['left', 'right'] as const).every((s) => {
+		const along = pointing(THREE, h.limbs[s].upperArm!, h.limbs[s].lowerArm);
+		return along !== null && along.dot(up) > ARMS_OUT;
+	});
 	const poses: PoseStep[] = [
 		{
-			name: 'Arms raised',
+			name: armsOut ? 'Arms lowered' : 'Arms raised',
 			view: 'front',
-			apply: both((b, out) => aim(THREE, b.upperArm!, b.lowerArm, mix(out * 0.87, 0.5, 0)))
+			apply: both((b, out) =>
+				aim(
+					THREE,
+					b.upperArm!,
+					b.lowerArm,
+					armsOut ? mix(out * 0.25, -1, 0) : mix(out * 0.87, 0.5, 0)
+				)
+			)
 		},
 		{
 			name: 'Arms forward',
@@ -415,6 +433,7 @@ export function bendTest(
 	const report: BendReport = {
 		skeleton: human ? 'humanoid' : 'other',
 		bones: bones.length,
+		boneNames: bones.map((b) => b.name),
 		poses,
 		warnings: rigWarnings(skins, human, axes)
 	};
@@ -435,5 +454,6 @@ export function bendLines(r: BendReport): string[] {
 		return `- ${name}: ${edges} (red on the sheet), the worst from ${cm(worst!.from)} to ${cm(worst!.to)}, ${where}.`;
 	});
 	if (!bad.length) lines.push('- No edge stretches far past its length at rest.');
-	return [head, ...r.warnings.map((w) => `- ${w}`), ...lines];
+	const names = `Bones: ${boneNameList(r.boneNames)}.`;
+	return [head, names, ...r.warnings.map((w) => `- ${w}`), ...lines];
 }
