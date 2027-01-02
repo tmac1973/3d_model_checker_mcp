@@ -135,6 +135,35 @@ function leafGltf(): { gltf: string; bin: Buffer } {
 	return { gltf: JSON.stringify(gltf), bin };
 }
 
+/** A post of two bones, skinned half and half: the smallest rig. */
+const POST = `export default function build(THREE) {
+  const geo = new THREE.CylinderGeometry(0.1, 0.1, 2, 8, 8).translate(0, 1, 0);
+  const pos = geo.getAttribute('position');
+  const index = [], weight = [];
+  for (let i = 0; i < pos.count; i++) { index.push(pos.getY(i) > 1 ? 1 : 0, 0, 0, 0); weight.push(1, 0, 0, 0); }
+  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(index, 4));
+  geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weight, 4));
+  const low = new THREE.Bone(); low.name = 'Low';
+  const high = new THREE.Bone(); high.name = 'High'; high.position.y = 1;
+  low.add(high);
+  const material = new THREE.MeshStandardMaterial(); material.name = 'Wood';
+  const mesh = new THREE.SkinnedMesh(geo, material); mesh.name = 'Post';
+  const root = new THREE.Group(); root.add(low, mesh); root.updateMatrixWorld(true);
+  mesh.bind(new THREE.Skeleton([low, high]));
+  return root;
+}
+`;
+
+const NOD = `export default function animate(THREE, object) {
+  const bone = object.getObjectByName('High');
+  if (!bone.isBone) throw new Error('no bone');
+  const q = (a) => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), a).toArray();
+  return [new THREE.AnimationClip('Nod', 0.4, [
+    new THREE.QuaternionKeyframeTrack('High.quaternion', [0, 0.2, 0.4], [...q(0), ...q(0.5), ...q(0)])
+  ])];
+}
+`;
+
 /**
  * A game-style module: imports three, a bundled addon and a file beside it,
  * uses a toon material and points, and exports one named function.
@@ -194,6 +223,8 @@ beforeAll(async () => {
 	mkdirSync(join(root, 'tex'));
 	writeFileSync(join(root, 'tex', 'wood.png'), png());
 	writeFileSync(join(root, 'tex', 'clear.png'), png(true));
+	writeFileSync(join(root, 'post.js'), POST);
+	writeFileSync(join(root, 'nod.js'), NOD);
 	writeFileSync(join(root, 'bright.glb'), brightTriangle());
 	const leaf = leafGltf();
 	writeFileSync(join(root, 'leaf.gltf'), leaf.gltf);
@@ -283,6 +314,24 @@ describe('check_3d over MCP', () => {
 		// A canvas would round the colour under alpha 1 to 0 or 255.
 		const image = readFileSync(join(root, 'tex', 'clear.png'));
 		expect(readFileSync(join(root, 'ghost.glb')).includes(image)).toBe(true);
+	});
+
+	it('bends a rigged .glb, and animates it from a module into a copy', async () => {
+		const made = await call({ path: 'post.js' });
+		expect(made.text).toContain('Rigged with 2 bones and no clips: pass bend: true');
+		const bent = await call({ path: 'post.glb', bend: true });
+		expect(bent.text).toContain('Bend test: a skeleton of 2 bones, in 1 pose.');
+		expect(bent.images).toHaveLength(1);
+		const nod = await call({ path: 'post.glb', anim: 'nod.js', out: 'nodding.glb' });
+		expect(nod.text).toMatch(/^Wrote nodding\.glb\./);
+		// The exporter places the bones by matrix, which a clip may not move.
+		expect(nod.text).not.toContain('glTF validation');
+		const shown = await call({ path: 'nodding.glb', clip: 'Nod' });
+		expect(shown.text).toContain('Clip Nod: 0.40 s, 1 tracks.');
+		const again = await call({ path: 'nodding.glb', anim: 'nod.js' });
+		expect(again.text).toContain('Clip "Nod" is in the model already');
+		const still = await call({ path: 'flask.js', bend: true });
+		expect(still.text).toMatch(/bend needs a model skinned to bones/);
 	});
 
 	it("lights the sheet by the model's own lights, and says when it has none", async () => {

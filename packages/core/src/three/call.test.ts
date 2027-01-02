@@ -17,7 +17,8 @@ const glb = vi.hoisted(() => ({ checkGlb: vi.fn() }));
 vi.mock('../glb/check.ts', () => glb);
 
 import { runCheck3d, type Check3dHost } from './call.ts';
-import { closeUpNote, MOTION_NOTE, SHEET_NOTE } from './load.ts';
+import { readGltf } from '../glb/gltfJson.ts';
+import { BEND_NOTE, closeUpNote, MOTION_NOTE, SHEET_NOTE } from './load.ts';
 
 const GLB = new Uint8Array([103, 108, 84, 70]);
 const NORMALISED = new Uint8Array([9, 9]);
@@ -438,9 +439,6 @@ describe('runCheck3d', () => {
 
 	it('refuses an animation module it cannot use', async () => {
 		files.set('/proj/a.js', enc(MODULE));
-		expect((await call({ path: 'a.glb', anim: 'a.anim.js' })).result).toMatch(
-			/anim works only with a \.js or \.mjs build module/
-		);
 		expect((await call({ path: 'a.js', anim: 'a.json' })).result).toMatch(
 			/anim must be a \.js or \.mjs module/
 		);
@@ -449,6 +447,91 @@ describe('runCheck3d', () => {
 			/Could not read missing\.anim\.js/
 		);
 		expect(runner.runBuildModule).not.toHaveBeenCalled();
+	});
+
+	describe('anim with a .glb', () => {
+		const clip = (track: string) => {
+			const times = [0, 1];
+			const values = track.endsWith('.quaternion') ? [0, 0, 0, 1, 0, 0, 0, 1] : [0, 1];
+			const type = track.endsWith('.quaternion') ? 'quaternion' : 'number';
+			return { name: 'Wave', duration: 1, tracks: [{ name: track, times, values, type }] };
+		};
+		const model = () => [
+			...new TextEncoder().encode(
+				JSON.stringify({
+					asset: { version: '2.0' },
+					scene: 0,
+					scenes: [{ nodes: [0] }],
+					nodes: [{ name: 'mixamorig:Arm' }]
+				})
+			)
+		];
+		const ran = (clips: unknown[], over = {}) =>
+			runner.runBuildModule.mockResolvedValue({
+				glb: null,
+				clips,
+				errors: [],
+				missingTracks: [],
+				...over
+			});
+
+		beforeEach(() => {
+			files.set('/proj/a.glb', model());
+			files.set('/proj/a.anim.js', enc('export default () => [];'));
+		});
+
+		it('runs the module on the model and writes a copy with its clips', async () => {
+			ran([clip('mixamorigArm.quaternion')]);
+			const out = await call({ path: 'a.glb', anim: 'a.anim.js', out: 'b.glb' });
+			expect(out.result).toMatch(/^Wrote b\.glb\./);
+			const opts = runner.runBuildModule.mock.calls[0][1];
+			expect(opts.anim).toContain('export default');
+			expect(opts.model).toEqual(expect.any(String));
+			const json = readGltf(glb.checkGlb.mock.calls[0][0])!.json;
+			expect(json.animations).toMatchObject([
+				{ name: 'Wave', channels: [{ sampler: 0, target: { node: 0, path: 'rotation' } }] }
+			]);
+		});
+
+		it('writes nothing without out', async () => {
+			ran([clip('mixamorigArm.quaternion')]);
+			expect((await call({ path: 'a.glb', anim: 'a.anim.js' })).result).toMatch(
+				/^Checked a\.glb \(nothing written\)/
+			);
+			expect(io.write).not.toHaveBeenCalled();
+		});
+
+		it('says which file to fix: no clips, a track no .glb holds, or an error', async () => {
+			ran([]);
+			expect((await call({ path: 'a.glb', anim: 'a.anim.js' })).result).toContain(
+				'animate() returned no clips.\nFix a.anim.js'
+			);
+			ran([clip('mixamorigArm.visible')]);
+			expect((await call({ path: 'a.glb', anim: 'a.anim.js' })).result).toContain(
+				'can go into a .glb, not mixamorigArm.visible'
+			);
+			ran([], { errors: [{ kind: 'error', message: 'bad', line: 2, file: 'anim' }] });
+			expect((await call({ path: 'a.glb', anim: 'a.anim.js' })).result).toContain(
+				'- a.anim.js:2: bad\nFix a.anim.js'
+			);
+		});
+	});
+
+	it('passes bend on, and refuses it beside clip or view', async () => {
+		files.set('/proj/a.glb', [...GLB]);
+		glb.checkGlb.mockResolvedValue({
+			bytes: GLB,
+			report: {},
+			text: 'Size: 1 m',
+			png: PNG,
+			bend: { skeleton: 'humanoid', bones: 2, poses: [], warnings: [] }
+		});
+		expect((await call({ path: 'a.glb', bend: true })).result).toContain(BEND_NOTE);
+		expect(glb.checkGlb.mock.calls[0][1]).toMatchObject({ bend: true });
+		expect((await call({ path: 'a.glb', bend: true, clip: 'Walk' })).result).toMatch(
+			/bend, view or clip, one at a time/
+		);
+		expect((await call({ path: 'a.glb', bend: 'yes' })).result).toMatch(/bend must be true/);
 	});
 
 	describe('kit.texture', () => {

@@ -7,7 +7,7 @@ import type { ClipFlags } from '../glb/motion.ts';
 import { LIGHTINGS, type Lighting } from '../glb/lighting.ts';
 import { defaultGlbPath, MODEL_FILE as MODEL, MODULE_FILE as MODULE } from './output.ts';
 
-export const CHECK_3D_DESCRIPTION = `Build a 3D model from a Three.js module you write, inspect a native Three.js module directly without writing a .glb (glb: false), or check a .glb made another way (Blender, an image-to-3D model). Returns size, parts and problems, and a render sheet (front, right, back, left, top, three-quarter, over a floor grid whose spacing is labelled). View names are where the camera stands as you face the model's front: "right" looks from +x and so shows the model's own left side.
+export const CHECK_3D_DESCRIPTION = `Build a 3D model from a Three.js module you write, inspect a native Three.js module directly without writing a .glb (glb: false), or check a .glb made another way (Blender, an image-to-3D model), rigged or not (bend: true shows how a rig bends). Returns size, parts and problems, and a render sheet (front, right, back, left, top, three-quarter, over a floor grid whose spacing is labelled). View names are where the camera stands as you face the model's front: "right" looks from +x and so shows the model's own left side.
 A module may either export \`default function build(THREE, kit)\` (no imports needed) or be a normal ES module using \`import * as THREE from 'three'\`, bundled three addons (RoundedBoxGeometry, ConvexGeometry, ParametricGeometry, BufferGeometryUtils), and relative project imports (\`./...\`). It returns an Object3D, \`{ object, animations }\`, or \`{ scene, animations }\` (or exports an Object3D directly); pass \`export\` for a named export other than \`default\` or \`build\`:
 \`\`\`js
 export default function build(THREE, kit) {
@@ -21,7 +21,7 @@ export default function build(THREE, kit) {
 }
 \`\`\`
 For a Three.js game where you do not want a .glb, pass \`glb: false\`: the live Three.js Object3D is inspected and rendered directly (no GLTFExporter, no glTF validation, no .glb written — supports ShaderMaterial, MeshToonMaterial, Points, Lines, InstancedMesh, etc.).
-Animate with tracks on named nodes, e.g. new THREE.QuaternionKeyframeTrack('Shin_L.quaternion', [0, 0.5], [...]); every call checks each clip, and clip: "Walk" shows it moving. A walk or run plays in place: the body stays over the origin and planted feet move back (-z) at one steady speed. A loop ends on its first pose at the same speed; a one-shot starts and ends at rest. Names decide which clips loop (Idle, Walk, Run, Fly, Hover, Swim) and which may leave the floor (runs, jumps, flight); pass clips to say otherwise. Clips may live in their own module, passed as anim: its default export animate(THREE, object, kit) gets the built object and returns an array of AnimationClip. kit.texture('textures/bark.jpg') gives an sRGB Texture from a PNG, JPEG or WebP next to the module (pass the path as a string literal; at most 16); for a normal, roughness, metalness or ao map set its colorSpace = THREE.NoColorSpace. A .gltf may keep its buffers and images in files beside it. To change an existing clip, call check_3d with clip on it first, before editing, and after each change; look at poses this way, not with scripts of your own.
+Animate with tracks on named nodes, e.g. new THREE.QuaternionKeyframeTrack('Shin_L.quaternion', [0, 0.5], [...]); every call checks each clip, and clip: "Walk" shows it moving. A walk or run plays in place: the body stays over the origin and planted feet move back (-z) at one steady speed. A loop ends on its first pose at the same speed; a one-shot starts and ends at rest. Names decide which clips loop (Idle, Walk, Run, Fly, Hover, Swim) and which may leave the floor (runs, jumps, flight); pass clips to say otherwise. Clips may live in their own module, passed as anim: its default export animate(THREE, object, kit) gets the built object, or a rigged .glb's scene, and returns an array of AnimationClip. kit.texture('textures/bark.jpg') gives an sRGB Texture from a PNG, JPEG or WebP next to the module (pass the path as a string literal; at most 16); for a normal, roughness, metalness or ao map set its colorSpace = THREE.NoColorSpace. A .gltf may keep its buffers and images in files beside it. To change an existing clip, call check_3d with clip on it first, before editing, and after each change; look at poses this way, not with scripts of your own.
 Name every mesh and material. Units are metres, y is up, the front faces +z.`;
 
 /** The JSON schema of `check_3d`'s arguments. */
@@ -35,12 +35,12 @@ export const CHECK_3D_PARAMETERS = {
 		anim: {
 			type: 'string',
 			description:
-				'An animation module (.js): its default export animate(THREE, object, kit) returns an array of AnimationClip for the object path builds. Only with a module path.'
+				'An animation module (.js): its default export animate(THREE, object, kit) returns an array of AnimationClip for the object path builds, or for a rigged .glb as path: its bones are nodes in object (mixamorig:Hips is mixamorigHips); build keys from the quaternion each bone has, which is its rest pose. With a .glb, out writes a copy with the clips.'
 		},
 		out: {
 			type: 'string',
 			description:
-				'Where to write the GLB. A module defaults to its own name with .glb; a .glb needs out to be changed with height, ground or name.'
+				'Where to write the GLB. A module defaults to its own name with .glb; a .glb needs out to be changed with height, ground, name or anim.'
 		},
 		glb: {
 			type: 'boolean',
@@ -68,6 +68,11 @@ export const CHECK_3D_PARAMETERS = {
 		max_triangles: {
 			type: 'number',
 			description: 'Warn when the model has more triangles than this.'
+		},
+		bend: {
+			type: 'boolean',
+			description:
+				'Test a rig: show the model in eight poses (arms raised, sitting, twisted and so on; the biggest joints of a skeleton that is not human-like) instead of the still sheet, and report skin that stretches too far. Needs a skinned model; no clips needed.'
 		},
 		clip: {
 			type: 'string',
@@ -144,15 +149,12 @@ function outPath(
 function animPath(raw: unknown, path: string): string | undefined | { problem: string } {
 	const anim = typeof raw === 'string' && raw.trim() ? raw.trim() : undefined;
 	if (anim === undefined) return undefined;
-	if (!MODULE.test(path)) {
-		return { problem: 'anim works only with a .js or .mjs build module as path.' };
-	}
 	if (!MODULE.test(anim)) return { problem: 'anim must be a .js or .mjs module.' };
 	if (anim === path) return { problem: 'anim must be a different file from path.' };
 	return anim;
 }
 
-function showProblem(clip: unknown, view: unknown, spec: unknown): string | null {
+function showProblem(clip: unknown, view: unknown, spec: unknown, bend: unknown): string | null {
 	if (spec !== undefined && !(typeof spec === 'number' && Number.isFinite(spec) && spec > 0)) {
 		return 'spec_height must be a number of metres above 0.';
 	}
@@ -161,6 +163,10 @@ function showProblem(clip: unknown, view: unknown, spec: unknown): string | null
 	}
 	if (view !== undefined && !(typeof view === 'string' && view.trim())) {
 		return 'view must be a part\'s name, or "head".';
+	}
+	if (bend !== undefined && typeof bend !== 'boolean') return 'bend must be true or false.';
+	if (bend && (view !== undefined || clip !== undefined)) {
+		return 'Pass bend, view or clip, one at a time.';
 	}
 	if (view !== undefined && clip !== undefined) return 'Pass view or clip, not both.';
 	return null;
@@ -227,8 +233,8 @@ export function parseCheck3dArgs(args: Record<string, unknown>): ParsedCheck3dAr
 	if (typeof nat === 'string') return nat;
 	const anim = animPath(args.anim, path);
 	if (typeof anim === 'object') return anim.problem;
-	const { height, ground, max_triangles: max, clip, view, spec_height: spec } = args;
-	const bad = numberProblem(height, max) ?? showProblem(clip, view, spec);
+	const { height, ground, max_triangles: max, clip, view, spec_height: spec, bend } = args;
+	const bad = numberProblem(height, max) ?? showProblem(clip, view, spec, bend);
 	if (bad) return bad;
 	const name = partName(args.name);
 	if (typeof name === 'object') return name.problem;
@@ -255,6 +261,7 @@ export function parseCheck3dArgs(args: Record<string, unknown>): ParsedCheck3dAr
 			maxTriangles: max as number | undefined,
 			clip: typeof clip === 'string' ? clip.trim() : undefined,
 			view: typeof view === 'string' ? view.trim() : undefined,
+			...(bend === true ? { bend: true } : {}),
 			specHeight: spec as number | undefined,
 			lighting: lighting as Lighting | undefined,
 			clips: flags

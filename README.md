@@ -109,6 +109,20 @@ Generators like TRELLIS.2 hand back one mesh, about a metre tall, centred on the
 
 Two warnings are aimed at these files. One is for an opaque material whose colour map is see-through where the mesh uses it, which is how a generator's hair ends up as a flat white cap. The other is for more than 8 MB of textures. The checker doesn't reduce triangles or repaint anything, so set the triangle count and texture size in the generator.
 
+### Rigged models
+
+A rig can look fine standing still and fall apart as soon as it moves. `bend: true` shows that before the model reaches a game:
+
+```json
+{ "path": "goblin_rigged.glb", "bend": true }
+```
+
+The sheet then shows eight poses instead of the six views: arms raised, arms forward, elbows bent, one leg forward, one knee bent, sitting, bent forward, and twisted with the head turned. Any edge that grows to over 2.5 times its rest length, and by more than 3% of the model's height, is drawn in red, and the report names the bones it lies between. That's usually skin between the arm and the chest, or a coat that follows one leg. These are findings to weigh and never fail the check.
+
+The limbs are found by bone name, so it knows Mixamo's, Godot's and Blender's usual ones. Any other skeleton has its biggest joints turned 40° one at a time. It also says when left and right are swapped, and when vertices follow no bone.
+
+To animate a rigged `.glb`, pass an animation module as `anim`. Its `animate(THREE, object, kit)` gets the loaded model, bones included, and returns clips; `out` writes a copy with them added. Meshes and textures are copied as they are. Bones rarely rest at zero rotation, so build each key from the bone's own `quaternion`. three.js drops `:` from names, which makes Mixamo's `mixamorig:Hips` `mixamorigHips` in a module.
+
 ### Lighting
 
 The sheet is lit as a studio by default: a grey backdrop, a sky light, a key light that follows each camera, and a plain room that shiny surfaces reflect, so metal and gloss look the way they would under an environment map rather than flat and dark.
@@ -121,10 +135,11 @@ By default a module's model goes through `GLTFExporter`, and the report checks t
 
 ### Reading the result as data
 
-Besides the text and the sheet, every result carries `structuredContent`, and the tool lists an `outputSchema` for it. It holds `ok` and `problems`, and, once the model was read, its numbers: size, height, meshes, triangles, draw calls, whether it's watertight, its warnings, floating parts and near gaps, each part with its triangles and edges (heaviest first, up to 200), each material with its maps, the clips, and for a close-up the part it shows (`view`, with its size, bounds and triangles). A client or a script can check a model against a budget without reading the text.
+Besides the text and the sheet, every result carries `structuredContent`, and the tool lists an `outputSchema` for it. It holds `ok` and `problems`, and, once the model was read, its numbers: size, height, meshes, triangles, draw calls, whether it's watertight, its warnings, floating parts and near gaps, each part with its triangles and edges (heaviest first, up to 200), each material with its maps, the clips, and for a close-up the part it shows (`view`, with its size, bounds and triangles). A bend test adds `bend`: each pose, how many edges it stretches and the worst one. A client or a script can check a model against a budget without reading the text.
 
 ## What it doesn't do
 
+- It doesn't rig models, or repair a rig. It shows how one bends.
 - It doesn't make models. The agent writes the module; this builds it and shows the result.
 - It runs one call at a time. A second call waits for the first.
 - It can't decode GPU-compressed textures (KTX2, DDS, Basis). Use PNG, JPEG or WebP.

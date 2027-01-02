@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { imageBytes, packBuffers, readGltf, writeGlbBytes } from './gltfJson';
+import {
+	appendBytes,
+	imageBytes,
+	packBuffers,
+	readGltf,
+	withoutLooks,
+	writeGlbBytes
+} from './gltfJson';
 
 const enc = (json: unknown) => new TextEncoder().encode(JSON.stringify(json));
 
@@ -64,5 +71,42 @@ describe('imageBytes', () => {
 			images: 1,
 			bytes: 3
 		});
+	});
+});
+
+describe('appendBytes', () => {
+	it('puts bytes after the binary data, from a multiple of four', () => {
+		const packed = packBuffers({ json: inline(), rest: new Uint8Array() });
+		const before = packed.json.buffers![0].byteLength;
+		const { file, start } = appendBytes(packed, [new Uint8Array([7, 7, 7, 7])])!;
+		expect(start).toBe(before);
+		expect(file.json.buffers).toEqual([{ byteLength: before + 4 }]);
+		expect([...file.rest.slice(8 + start)]).toEqual([7, 7, 7, 7]);
+		expect([...file.rest.slice(8, 8 + before)]).toEqual([...packed.rest.slice(8)]);
+	});
+
+	it('refuses a file whose data is somewhere else', () => {
+		const json = { buffers: [{ uri: 'a.bin', byteLength: 4 }] };
+		expect(appendBytes({ json, rest: new Uint8Array() }, [])).toBeNull();
+	});
+});
+
+describe('withoutLooks', () => {
+	it('drops materials and image bytes, and keeps the other data readable', () => {
+		const json = {
+			...inline(),
+			materials: [{ name: 'Skin' }],
+			meshes: [{ primitives: [{ material: 0 }] }]
+		};
+		const out = readGltf(withoutLooks(enc(json)))!;
+		expect(out.json).not.toHaveProperty('images');
+		expect(out.json).not.toHaveProperty('materials');
+		expect(out.json.meshes).toEqual([{ primitives: [{}] }]);
+		const views = out.json.bufferViews!;
+		const data = (i: number) =>
+			[...out.rest.slice(8 + views[i].byteOffset!)].slice(0, views[i].byteLength);
+		expect(data(0)).toEqual([2, 3, 4, 5]);
+		expect(data(1)).toEqual([9, 9]);
+		expect(views[2].byteLength).toBe(0);
 	});
 });
