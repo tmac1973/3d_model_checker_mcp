@@ -105,10 +105,35 @@ describe('bendTest', () => {
 		[...bones.values()].forEach((b, i) => expect(b.quaternion.toArray()).toEqual(before[i]));
 	});
 
+	it('lowers the arms of a model that stands with them out', () => {
+		const level: Record<string, At[2]> = {
+			mixamorigLeftForeArm: 0.5,
+			mixamorigLeftHand: 0.8,
+			mixamorigRightForeArm: -0.5,
+			mixamorigRightHand: -0.8
+		};
+		const tPose = MIXAMO.map(([n, p, x, y]): At =>
+			n in level ? [n, p, level[n], 1.5] : [n, p, x, y]
+		);
+		const { root, bones } = figure(tPose);
+		const hands: THREE.Vector3[] = [];
+		const { report } = bendTest(THREE, root, (pose) => {
+			if (pose.name !== 'Arms lowered') return;
+			hands.push(where(bones.get('mixamorigLeftHand')!), where(bones.get('mixamorigRightHand')!));
+		})!;
+		expect(report.poses[0].name).toBe('Arms lowered');
+		expect(report.poses.map((p) => p.name)).not.toContain('Arms raised');
+		expect(report.poses).toHaveLength(8);
+		expect(hands[0].y).toBeLessThan(1);
+		expect(hands[0].x).toBeGreaterThan(0.2);
+		expect(hands[1].x).toBeLessThan(-0.2);
+	});
+
 	it('finds skin that follows the wrong bone, and names the bones', () => {
 		const clean = bendTest(THREE, figure(MIXAMO).root)!.report;
 		expect(clean.poses.every((p) => p.stretched === 0)).toBe(true);
 		expect(bendLines(clean).at(-1)).toMatch(/No edge stretches/);
+		expect(bendLines(clean)[1]).toMatch(/^Bones: mixamorigHips, .*mixamorigRightFoot\.$/);
 
 		const torn = bendTest(THREE, figure(MIXAMO, true).root)!.report;
 		const raised = torn.poses.find((p) => p.name === 'Arms raised')!;

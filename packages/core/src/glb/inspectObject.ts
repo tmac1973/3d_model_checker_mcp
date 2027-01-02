@@ -12,7 +12,7 @@ import { disposeTree, type LoadedGlb, type Three } from './load.ts';
 import { inspectMotion, type MotionOptions } from './motion.ts';
 import { clipNotes, clipProblems, formatClip, formatClipLines } from './motionFormat.ts';
 import { renderMotionSheet } from './motionSheet.ts';
-import { rigOf } from './rig.ts';
+import { boneNameList, bonesOf } from './rig.ts';
 import { inspectGlb, type Bounds, type GlbReport } from './report.ts';
 import { closeUpBounds, renderSheet, type CloseUp } from './sheet.ts';
 
@@ -107,7 +107,7 @@ function whatToShow(
 			argument: 'lighting'
 		};
 	}
-	if (opts.bend && rigOf(gltf.scene, new Set()).rig !== 'skinned') {
+	if (opts.bend && !bonesOf(gltf.scene)) {
 		const what = native ? 'The object' : 'The GLB';
 		return {
 			problems: [`bend needs a model skinned to bones. ${what} has no skinned mesh: rig it first.`],
@@ -129,9 +129,12 @@ function whatToShow(
 /** The line offering the bend test, for a rig that no clip moves yet. */
 function unbentLine(gltf: LoadedGlb): string[] {
 	if (gltf.animations.length) return [];
-	const { rig, bones } = rigOf(gltf.scene, new Set());
-	if (rig !== 'skinned') return [];
-	return [`Rigged with ${bones} bones and no clips: pass bend: true to see how it bends.`];
+	const bones = bonesOf(gltf.scene);
+	if (!bones) return [];
+	return [
+		`Rigged with ${bones.length} bones and no clips: pass bend: true to see how it bends.`,
+		`Bones: ${boneNameList(bones.map((b) => b.name))}.`
+	];
 }
 
 /**

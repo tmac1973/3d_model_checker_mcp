@@ -94,6 +94,7 @@ export const OUTPUT_SCHEMA = {
 			properties: {
 				skeleton: { type: 'string', enum: ['humanoid', 'other'] },
 				bones: { type: 'number' },
+				boneNames: { ...strings, description: 'As an animation module finds them.' },
 				warnings: strings,
 				poses: {
 					type: 'array',
@@ -130,6 +131,7 @@ const viewOf = (v: ViewPart) => ({
 const bendOf = (b: BendReport) => ({
 	skeleton: b.skeleton,
 	bones: b.bones,
+	boneNames: b.boneNames,
 	warnings: b.warnings,
 	poses: b.poses.map((p) => ({
 		name: p.name,

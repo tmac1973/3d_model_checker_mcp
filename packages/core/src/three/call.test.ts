@@ -524,7 +524,7 @@ describe('runCheck3d', () => {
 			report: {},
 			text: 'Size: 1 m',
 			png: PNG,
-			bend: { skeleton: 'humanoid', bones: 2, poses: [], warnings: [] }
+			bend: { skeleton: 'humanoid', bones: 2, boneNames: [], poses: [], warnings: [] }
 		});
 		expect((await call({ path: 'a.glb', bend: true })).result).toContain(BEND_NOTE);
 		expect(glb.checkGlb.mock.calls[0][1]).toMatchObject({ bend: true });
