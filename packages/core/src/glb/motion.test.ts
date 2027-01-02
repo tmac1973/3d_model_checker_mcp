@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { clip, gltf, move, pivotRig, skinnedLeg, turn } from './motionFixtures';
+import { clip, fingeredFigure, gltf, move, pivotRig, skinnedLeg, turn } from './motionFixtures';
 import { inspectMotion, sampleTimes } from './motion';
 
 const ROOT_AT = (y: number, x = 0): [number, number, number] => [x, y, 0];
@@ -148,6 +148,25 @@ describe('inspectMotion', () => {
 		const before = arm.getWorldPosition(new THREE.Vector3());
 		inspectMotion(THREE, gltf(root, [clip('Up', 1, turn('Shoulder', [0, 0, 1], [0, 1], [0, 90]))]));
 		expect(arm.getWorldPosition(new THREE.Vector3()).distanceTo(before)).toBeLessThan(1e-6);
+	});
+
+	it("judges a walk's travel by the hips, not by the fingers of a swinging arm", () => {
+		const { root } = fingeredFigure(15);
+		const swing = clip('Walk', 1, turn('LeftUpperArm', [1, 0, 0], [0, 0.5, 1], [0, 50, 0]));
+		expect(inspectMotion(THREE, gltf(root, [swing]))[0].travel).toBeLessThan(1e-4);
+		const gone = clip(
+			'Walk',
+			1,
+			move(
+				'Hips',
+				[0, 1],
+				[
+					[0, 1, 0],
+					[0, 1, 0.6]
+				]
+			)
+		);
+		expect(inspectMotion(THREE, gltf(root, [gone]))[0].travel).toBeCloseTo(0.6, 2);
 	});
 
 	it('names the rig, and follows a skinned mesh bone by bone', () => {

@@ -125,6 +125,36 @@ The report lists the bones by name, as does a plain check of a rigged model that
 
 To animate a rigged `.glb`, pass an animation module as `anim`. Its `animate(THREE, object, kit)` gets the loaded model, bones included, and returns clips; `out` writes a copy with them added. Meshes and textures are copied as they are. Bones rarely rest at zero rotation, so build each key from the bone's own `quaternion`. three.js drops `:` from names, which makes Mixamo's `mixamorig:Hips` `mixamorigHips` in a module.
 
+For a human-like skeleton there's an easier way than turning bones one at a time. `kit.human(object)` takes poses, and bends the knees and elbows to fit them, so planted feet don't slide:
+
+```js
+export default function animate(THREE, object, kit) {
+	const human = kit.human(object);
+	const walk = (u) => {
+		const swing = 0.4 * Math.cos(2 * Math.PI * u);
+		return {
+			hips: [0, -0.05 * human.leg + 0.015 * human.leg * Math.cos(4 * Math.PI * (u - 0.3)), 0],
+			feet: { Left: human.step('Left', u), Right: human.step('Right', u + 0.5) },
+			turns: {
+				LeftUpperArm: [['x', swing]],
+				RightUpperArm: [['x', -swing]],
+				Chest: [['y', 0.14 * Math.cos(2 * Math.PI * u)]]
+			}
+		};
+	};
+	return [human.clip('Walk', 1.1, walk)];
+}
+```
+
+`clip(name, seconds, pose)` calls `pose(u)` with `u` from 0 to 1. For a one-shot, add `{ from: idle(0) }`: the clip starts and ends on that pose, and eases out of it and back, so a game can blend the two. Everything in a pose is a change from standing with the arms hanging, whether the model was made in a T-pose or not, and all of it is optional:
+
+- `hips` moves the hips, in metres. The feet stay where they are, so lowering the hips makes a crouch.
+- `feet` has `at`, how far a foot moves, and `pitch`, how far its toes tip down.
+- `hands` has `to`, the point a wrist goes to, with the floor at y = 0, and `by`, how much of the way, from 0 to 1. To touch the floor, keep the wrist `hand` above it. A hand that can't get there is an error, and it says how much further the hips have to move.
+- `turns` turns any other bone, in radians about the model's axes: `{ Chest: [['x', 0.2], ['y', 0.1]] }`. Bones go by Godot's names (`Spine`, `Chest`, `UpperChest`, `Neck`, `Head`, `LeftUpperArm`, `LeftLowerArm`, `LeftHand` and so on) on a Mixamo rig too, and fingers by their own.
+
+`step(side, t, { stride, lift, planted })` is one foot of a walk or run in place. `stride` and `lift` are in leg lengths, and `planted` is the share of the time the foot is on the floor: 0.6 by default, and under 0.5 for a run. `leg`, `arm` and `hand` (wrist to fingertips) are the figure's own lengths in metres.
+
 ### Lighting
 
 The sheet is lit as a studio by default: a grey backdrop, a sky light, a key light that follows each camera, and a plain room that shiny surfaces reflect, so metal and gloss look the way they would under an environment map rather than flat and dark.
